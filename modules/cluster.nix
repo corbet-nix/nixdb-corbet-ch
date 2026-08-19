@@ -224,6 +224,24 @@ let
   # name.
   declaredOperatorKeys = lib.unique (lib.mapAttrsToList (_: w: w.operator) operators);
 
+  # DECLARED IS NOT DELIVERED, and the difference is load-bearing for the interlock below.
+  #
+  # An operator declared with `manifests = [ ]` renders nothing here -- that is the supported shape
+  # for a chart deployed by an application of the consumer's own. But it means the interlock could
+  # be satisfied by a declaration that ships no operator at all: the consumer drops the application
+  # that actually delivers the chart, this module still evaluates green, and the managed instances
+  # become custom resources with nothing to reconcile them. Exactly the failure the interlock exists
+  # to prevent, reached through the one door it did not watch.
+  #
+  # `manifests == [ ]` is precisely the case where THIS module defines no `applications.<name>`, so
+  # the attribute existing means something else in the same environment defines it. That makes the
+  # check exact rather than heuristic: no ownership guessing, no definition-site introspection.
+  deliveredElsewhere = name: config.applications ? ${name};
+
+  undeliveredOperators = lib.filter
+    (name: operators.${name}.manifests == [ ] && !(deliveredElsewhere name))
+    (lib.attrNames operators);
+
   operatorsManaging = engineKey:
     lib.filter (x: lib.elem engineKey x.entry.manages)
       (lib.filter (x: x.kind == "operator") allWorkloads);
@@ -358,6 +376,19 @@ let
 
   tierAssertions =
     map
+      (name: {
+        assertion = false;
+        message =
+          "nixdb: operator `${name}` is declared with no `manifests`, and nothing in this environment "
+          + "delivers it either -- there is no `applications.${name}`. An empty `manifests` means "
+          + "\"its chart is deployed by an application of my own\", so this declaration currently "
+          + "promises an operator that does not exist. Every managed instance depending on it would "
+          + "render a custom resource the API server accepts and reports healthy while no database is "
+          + "ever created. Deliver the chart from an application of your own, or put its rendered "
+          + "objects in `manifests` here.";
+      })
+      undeliveredOperators
+    ++ map
       (slot: {
         assertion = false;
         message =
@@ -882,6 +913,37 @@ in
     nixk3s.apps = lib.listToAttrs (map (x: lib.nameValuePair x.name (mkGrammarApp x)) byGrammar);
 
     applications = lib.listToAttrs (map (x: lib.nameValuePair x.name (mkDirectApp x)) directly);
+
+    # THE POSITIONS THE GRAMMAR CANNOT SEE. Everything rendered one level below the grammar holds a
+    # real slot — an operator's, a managed instance's — while never appearing in `nixk3s.apps`, which
+    # is where the band model counts occupancy from. Left unsaid, the fleet's own report advertises
+    # those numbers as FREE while they are live addresses, and the next allocation collides with a
+    # database.
+    #
+    # `addressingOf` already hands the grammar-rendered half its slot; this is the other half, and it
+    # is the same fact told to the same model in the only other way the model accepts. Conditional on
+    # `origin` for the same reason `addressingOf` is: with no origin there is no band to be counted
+    # in, and claiming a position in a space this tier was never bound to would be a lie rather than
+    # a reservation.
+    #
+    # THE SET IS "NOT RENDERED BY THE GRAMMAR", NOT "RENDERED DIRECTLY", and the difference is a real
+    # one: an operator declared with empty `manifests` renders nowhere in this module at all, yet it
+    # still HOLDS its position — ours is the cnpg at slot 100, whose chart ships from an application
+    # of the consumer's own. Keying this off `directly` would have left exactly that number reading
+    # free while an operator occupies it. A slot is held by the decision to hold it, never by whether
+    # this module happens to emit an object for it.
+    nixk3s.addressing.reservations = lib.optionalAttrs (platform.origin != null) (
+      lib.listToAttrs (map
+        (x: lib.nameValuePair x.name {
+          slot = x.w.slot;
+          origin = platform.origin;
+          note =
+            if x.kind == "operator"
+            then "${x.w.operator} operator, not rendered by the app grammar"
+            else "${x.w.engine} ${x.w.version}, a custom resource rendered below the app grammar";
+        })
+        (lib.filter (x: x.w.slot != null && !(lib.elem x byGrammar)) allWorkloads))
+    );
 
     nixidy.assertions = instanceAssertions ++ toolAssertions ++ orderingAssertions ++ tierAssertions;
     nixidy.warnings = warnings;

@@ -86,6 +86,30 @@ let
 
   goodCfg = (mkEnv goodTier).config;
 
+  # The same tier, with an origin — which is what turns on both halves of the addressing story:
+  # `addressingOf` hands the grammar-rendered workloads their slot directly, and everything else
+  # has to be RESERVED, because the band model counts occupancy from `nixk3s.apps` and those
+  # workloads are not in it. Without the reservations, a fleet's own report calls a live database
+  # address free.
+  addressedTier = lib.recursiveUpdate goodTier {
+    nixdb.clusterPlatform.origin = "example-repo";
+  };
+  addressedCfg = (mkEnv addressedTier).config;
+
+  # The other direction of the delivery interlock, and the one that keeps it from being a wall: the
+  # SAME operator with empty `manifests`, but with the consumer delivering its chart itself as an
+  # `applications.<name>` this module does not define. That is precisely what an empty `manifests`
+  # promises exists, so it must render.
+  emptyManifestsDelivered = lib.recursiveUpdate goodTier {
+    nixdb.operators.op.manifests = lib.mkForce [ ];
+    applications.op = {
+      namespace = "example-dbs";
+      createNamespace = false;
+      project = "example-data";
+      yamls = [ "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: op\n  namespace: example-dbs\n" ];
+    };
+  };
+
   # One tier, two renderers, and the split is a property of the ENGINE rather than of the
   # declaration -- which is exactly what makes it worth pinning.
   sorted = lib.sort (a: b: a < b);
@@ -161,6 +185,14 @@ let
 
     tool-passing-verbatim-objects =
       lib.recursiveUpdate goodTier { nixdb.tools.browser.manifests = [ "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" ]; };
+
+    # DECLARED IS NOT DELIVERED. An operator with empty `manifests` renders nothing here, which is
+    # the supported shape when its chart comes from an application of the consumer's own -- and it
+    # was the one door the interlock did not watch. Drop that application and the tier still
+    # evaluated green while every managed instance became a custom resource with no reconciler:
+    # the exact failure the interlock exists to prevent, reached through the gap in it.
+    operator-declared-with-nothing-delivering-it =
+      lib.recursiveUpdate goodTier { nixdb.operators.op.manifests = lib.mkForce [ ]; };
   };
 
   wronglyRendered = lib.attrNames (lib.filterAttrs (_: v: v) (lib.mapAttrs (_: renders) mustFail));
@@ -212,6 +244,33 @@ let
 
     # ── The control ───────────────────────────────────────────────────────────────────────────
     "a complete tier renders" = renders goodTier;
+
+    # The delivery interlock's accepting direction. Without this, refusing every empty-`manifests`
+    # operator would pass the failing case above while making the supported shape unusable.
+    "an operator with no manifests renders once something else in the environment delivers it" =
+      renders emptyManifestsDelivered;
+
+    # ── Occupancy: every position this tier holds is visible to the band model ────────────────
+    # The grammar-rendered half arrives through `addressingOf`; everything else would be invisible,
+    # so it is reserved. Asserted as the EXACT set, because a reservation missing one workload is
+    # precisely the bug this exists to prevent — one live address quietly reading as free.
+    "every workload the grammar does not render reserves its position" =
+      sorted (lib.attrNames addressedCfg.nixk3s.addressing.reservations)
+      == [ "op" "pg-newer" "pg-older" ];
+
+    "the grammar-rendered workloads are NOT reserved -- they claim their slot as apps" =
+      lib.intersectLists
+        (lib.attrNames addressedCfg.nixk3s.addressing.reservations)
+        addressedCfg.nixdb.renderedByGrammar == [ ];
+
+    "a reservation carries the tier's origin and the workload's own slot" =
+      addressedCfg.nixk3s.addressing.reservations.pg-older.slot == 34
+      && addressedCfg.nixk3s.addressing.reservations.pg-older.origin == "example-repo";
+
+    # With no origin there is no band to be counted in, so claiming a position in a space this tier
+    # was never bound to would be a lie rather than a reservation.
+    "a tier that names no origin reserves nothing" =
+      goodCfg.nixk3s.addressing.reservations == { };
 
     "self-managed engines and tooling go through the app grammar" =
       sorted goodCfg.nixdb.renderedByGrammar == [ "browser" "sql" ];
