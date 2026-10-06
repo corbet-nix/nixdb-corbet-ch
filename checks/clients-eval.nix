@@ -26,14 +26,22 @@
 # question about NAMES and LISTS. Whether a name is in a repository today, and whether a nixpkgs
 # attribute still forces, are facts about the world that change without this repository changing --
 # see ../experiments/verify-package-names.sh.
-{ pkgs, lib ? pkgs.lib }:
+{
+  pkgs,
+  lib ? pkgs.lib,
+}:
 let
   clients = import ../lib/clients.nix { };
   engines = import ../lib/engines.nix { };
 
-  evalWith = selection: (lib.evalModules {
-    modules = [ ../modules/clients.nix { nixdb.clients = selection; } ];
-  }).config.nixdb.clients;
+  evalWith =
+    selection:
+    (lib.evalModules {
+      modules = [
+        ../modules/clients.nix
+        { nixdb.clients = selection; }
+      ];
+    }).config.nixdb.clients;
 
   empty = evalWith { };
 
@@ -46,7 +54,8 @@ let
   # `evalModules` is lazy: `tryEval` alone forces only WHNF (the attrset exists), never the
   # type-checked value inside. `deepSeq` forces through, which is what actually runs the
   # listOf-enum merge that rejects a name.
-  refuses = selection: group:
+  refuses =
+    selection: group:
     (builtins.tryEval (builtins.deepSeq (evalWith selection).${group} true)).success == false;
 
   engineEntries = lib.attrValues engines.engines;
@@ -57,17 +66,23 @@ let
 
   results = {
     # ── The floor: the whole path resolves, in both directions ─────────────────────────────────
-    "an empty selection resolves to nothing selected" =
-      empty.selected == [ ];
+    "an empty selection resolves to nothing selected" = empty.selected == [ ];
 
     "an empty selection produces empty lists on EVERY plane, not one populated by default" =
-      empty.archPackages == [ ] && empty.aurPackages == [ ]
-      && empty.nixosPackages == [ ] && empty.unavailableOnNixos == [ ]
+      empty.archPackages == [ ]
+      && empty.aurPackages == [ ]
+      && empty.nixosPackages == [ ]
+      && empty.unavailableOnNixos == [ ]
       && empty.binaries == { };
 
-    "every plane a backend reads is actually published" =
-      lib.all (o: empty ? ${o})
-        [ "selected" "archPackages" "aurPackages" "nixosPackages" "unavailableOnNixos" "binaries" ];
+    "every plane a backend reads is actually published" = lib.all (o: empty ? ${o}) [
+      "selected"
+      "archPackages"
+      "aurPackages"
+      "nixosPackages"
+      "unavailableOnNixos"
+      "binaries"
+    ];
 
     # The arithmetic is spelled out in the label in the SAME ORDER the catalogue declares its
     # groups (wire, universal, file, operator), so adding an entry means editing both the total and
@@ -77,18 +92,25 @@ let
       lib.length everything.selected == 10 && lib.length entries == 10;
 
     # ── The surface matches the catalogue ─────────────────────────────────────────────────────
-    "every catalogue group has a matching selection option on the module" =
-      lib.all (g: empty ? ${g}) groups;
+    "every catalogue group has a matching selection option on the module" = lib.all (
+      g: empty ? ${g}
+    ) groups;
 
     "all four kinds of client have a group, so none has to be invented later" =
-      lib.sort (a: b: a < b) groups == [ "file" "operator" "universal" "wire" ];
+      lib.sort (a: b: a < b) groups == [
+        "file"
+        "operator"
+        "universal"
+        "wire"
+      ];
 
     # The operator group is empty as an END STATE, not as a stage: a kubectl plugin talks to the
     # Kubernetes API and never to a database, which is the ruling that keeps it with the
     # development tooling. Asserted so that an entry cannot be dropped in without the header being
     # revisited.
-    "nothing is selectable in the operator group -- it is declared and claims no package" =
-      refuses { operator = [ "anything" ]; } "operator";
+    "nothing is selectable in the operator group -- it is declared and claims no package" = refuses {
+      operator = [ "anything" ];
+    } "operator";
 
     "and the three populated groups do refuse a name they do not hold" =
       refuses { wire = [ "nonesuch" ]; } "wire"
@@ -103,8 +125,12 @@ let
       && lib.length (everything.archPackages ++ everything.aurPackages) == lib.length entries;
 
     "the four AUR-only names are on the AUR plane and on no pacman list" =
-      lib.sort (a: b: a < b) everything.aurPackages
-        == [ "bbolt" "boltbrowser" "mongosh-bin" "usql" ];
+      lib.sort (a: b: a < b) everything.aurPackages == [
+        "bbolt"
+        "boltbrowser"
+        "mongosh-bin"
+        "usql"
+      ];
 
     # ── The NixOS plane tells the truth about what it cannot install ──────────────────────────
     "an entry with no nixpkgs derivation is absent from nixosPackages and named in unavailableOnNixos" =
@@ -120,23 +146,23 @@ let
       && !(has everything.nixosPackages "sqlite");
 
     "the Postgres shell's Arch package is the library one, and the package named for the project -- the server -- is nowhere" =
-      has everything.archPackages "postgresql-libs"
-      && !(has everything.archPackages "postgresql");
+      has everything.archPackages "postgresql-libs" && !(has everything.archPackages "postgresql");
 
     # ── Every entry is complete, and the completeness allows a KNOWN null ─────────────────────
-    "every entry names a pacman package and the command it installs" =
-      lib.all
-        (t: lib.isString (t.arch or null) && t.arch != ""
-          && lib.isString (t.binary or null) && t.binary != "")
-        entries;
+    "every entry names a pacman package and the command it installs" = lib.all (
+      t:
+      lib.isString (t.arch or null) && t.arch != "" && lib.isString (t.binary or null) && t.binary != ""
+    ) entries;
 
     "every entry names a nixpkgs attribute or an explicit null -- never an empty string, which would read as a name" =
-      lib.all
-        (t: t ? nixpkgs && (t.nixpkgs == null || (lib.isString t.nixpkgs && t.nixpkgs != "")))
-        entries;
+      lib.all (
+        t: t ? nixpkgs && (t.nixpkgs == null || (lib.isString t.nixpkgs && t.nixpkgs != ""))
+      ) entries;
 
     "no two entries resolve to the same pacman name, or to the same nixpkgs attribute" =
-      let attrs = lib.filter (a: a != null) (map (t: t.nixpkgs) entries); in
+      let
+        attrs = lib.filter (a: a != null) (map (t: t.nixpkgs) entries);
+      in
       lib.length (lib.unique (map (t: t.arch) entries)) == lib.length entries
       && lib.length (lib.unique attrs) == lib.length attrs;
 
@@ -149,20 +175,25 @@ let
     # the PACKAGE name gets a command that does not exist for exactly these, and gets away with it
     # everywhere else -- which is what makes the mistake survive review.
     "the entries whose command is not their pacman package name are exactly the four known to be" =
-      lib.sort (a: b: a < b) (map (t: t.arch) (lib.filter (t: t.binary != t.arch) entries))
-        == [ "mariadb-clients" "mongosh-bin" "postgresql-libs" "sqlite" ];
+      lib.sort (a: b: a < b) (map (t: t.arch) (lib.filter (t: t.binary != t.arch) entries)) == [
+        "mariadb-clients"
+        "mongosh-bin"
+        "postgresql-libs"
+        "sqlite"
+      ];
 
     # ── Each group's defining field, present here and absent everywhere else ──────────────────
-    "a wire client speaks a protocol some engine in the cluster catalogue actually runs" =
-      lib.all (c: lib.any (e: e.wire == c.speaks) engineEntries) (lib.attrValues clients.wire);
+    "a wire client speaks a protocol some engine in the cluster catalogue actually runs" = lib.all (
+      c: lib.any (e: e.wire == c.speaks) engineEntries
+    ) (lib.attrValues clients.wire);
 
     "a universal client names NO single protocol -- that is what makes it universal rather than a wire client" =
       lib.all (c: !(c ? speaks) && !(c ? format)) (lib.attrValues clients.universal);
 
     "a file client names an on-disk format and no protocol, because there is no server in the picture at all" =
-      lib.all
-        (c: lib.isString (c.format or null) && c.format != "" && !(c ? speaks))
-        (lib.attrValues clients.file);
+      lib.all (c: lib.isString (c.format or null) && c.format != "" && !(c ? speaks)) (
+        lib.attrValues clients.file
+      );
 
     # The `format` field earns its place by deciding something: two tools that share a format can
     # be pointed at the same file, and the SQLite pair deliberately does NOT share one -- sqlite3
@@ -180,8 +211,9 @@ let
     # The cluster catalogue names protocols and operator keys; it must never name a PACKAGE. If it
     # did, every reassignment of a package to another repository would break the engines here --
     # and packages get reassigned by somebody who is not reading this file.
-    "no cluster catalogue entry names a client package, in any group" =
-      lib.all (e: !(e ? client) && !(e ? clientPackage) && !(e ? arch)) clusterEntries;
+    "no cluster catalogue entry names a client package, in any group" = lib.all (
+      e: !(e ? client) && !(e ? clientPackage) && !(e ? arch)
+    ) clusterEntries;
 
     "every engine still records the PROTOCOL a client would speak to it, which is the reference that survives a package moving" =
       lib.all (e: lib.isString (e.wire or null) && e.wire != "") engineEntries;
@@ -192,10 +224,9 @@ let
     # Every protocol the tier speaks has a shell that speaks it. Not a rule the catalogue enforces
     # on new engines -- a tier may well run something no packaged client exists for -- but true
     # today, and worth failing on if a client is removed while its engine stays.
-    "every engine in the cluster catalogue has a wire client that speaks to it" =
-      lib.all
-        (e: lib.any (c: c.speaks == e.wire) (lib.attrValues clients.wire))
-        engineEntries;
+    "every engine in the cluster catalogue has a wire client that speaks to it" = lib.all (
+      e: lib.any (c: c.speaks == e.wire) (lib.attrValues clients.wire)
+    ) engineEntries;
 
     # The multi-model engine speaks a protocol that is not its own product. Pinned because it looks
     # like a copy-paste error and is not -- see that entry's own note.
@@ -205,8 +236,8 @@ let
 
   failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) results);
 in
-if failed == [ ]
-then pkgs.emptyFile
+if failed == [ ] then
+  pkgs.emptyFile
 else
   throw ''
     nixdb: clients-eval check failed. Failing assertions:

@@ -38,15 +38,20 @@ let
   # An EMPTY table is a legitimate state, not a transitional one -- the `operator` group is empty
   # on purpose and says so in the catalogue. `types.enum [ ]` accepts no value at all, so a
   # selection into an empty group is refused at eval rather than silently resolving to nothing.
-  mkGroup = what: table: lib.mkOption {
-    type = lib.types.listOf (lib.types.enum (lib.attrNames table));
-    default = [ ];
-    description =
-      "Which ${what}. "
-      + (if table == { }
-      then "NOTHING IS CATALOGUED IN THIS GROUP -- it is declared and empty on purpose (see lib/clients.nix), so any selection here is refused."
-      else "Available: ${lib.concatStringsSep ", " (lib.attrNames table)}.");
-  };
+  mkGroup =
+    what: table:
+    lib.mkOption {
+      type = lib.types.listOf (lib.types.enum (lib.attrNames table));
+      default = [ ];
+      description =
+        "Which ${what}. "
+        + (
+          if table == { } then
+            "NOTHING IS CATALOGUED IN THIS GROUP -- it is declared and empty on purpose (see lib/clients.nix), so any selection here is refused."
+          else
+            "Available: ${lib.concatStringsSep ", " (lib.attrNames table)}."
+        );
+    };
 
   # Each resolved entry carries its own catalogue KEY back out as `name` -- without it, everything
   # downstream that needs to say WHICH selection a resolved attrset came from would have to
@@ -74,21 +79,13 @@ let
 in
 {
   options.nixdb.clients = {
-    wire = mkGroup
-      "database wire-protocol clients -- a shell for exactly one engine's protocol"
-      cat.wire;
+    wire = mkGroup "database wire-protocol clients -- a shell for exactly one engine's protocol" cat.wire;
 
-    universal = mkGroup
-      "multi-engine database clients -- they speak several protocols through drivers, which is why they name none and are not `wire`"
-      cat.universal;
+    universal = mkGroup "multi-engine database clients -- they speak several protocols through drivers, which is why they name none and are not `wire`" cat.universal;
 
-    file = mkGroup
-      "database FILE clients -- they open an on-disk database directly, with no server, no port and no connection string"
-      cat.file;
+    file = mkGroup "database FILE clients -- they open an on-disk database directly, with no server, no port and no connection string" cat.file;
 
-    operator = mkGroup
-      "operator control-plane clients -- these drive an operator, never a database, which is why they are their own group rather than more of `wire`"
-      cat.operator;
+    operator = mkGroup "operator control-plane clients -- these drive an operator, never a database, which is why they are their own group rather than more of `wire`" cat.operator;
 
     # ── Computed, read-only ─────────────────────────────────────────────────────────────────────
     selected = lib.mkOption {
@@ -175,11 +172,10 @@ in
     nixdb.clients.selected = selected;
     nixdb.clients.archPackages = lib.unique (map (t: t.arch) (lib.filter (t: !(fromAur t)) selected));
     nixdb.clients.aurPackages = lib.unique (map (t: t.arch) (lib.filter fromAur selected));
-    nixdb.clients.nixosPackages =
-      lib.unique (map (t: t.nixpkgs) (lib.filter hasNixpkgs selected));
-    nixdb.clients.unavailableOnNixos =
-      lib.unique (map (t: t.name) (lib.filter (t: !(hasNixpkgs t)) selected));
-    nixdb.clients.binaries =
-      lib.listToAttrs (map (t: lib.nameValuePair t.name t.binary) selected);
+    nixdb.clients.nixosPackages = lib.unique (map (t: t.nixpkgs) (lib.filter hasNixpkgs selected));
+    nixdb.clients.unavailableOnNixos = lib.unique (
+      map (t: t.name) (lib.filter (t: !(hasNixpkgs t)) selected)
+    );
+    nixdb.clients.binaries = lib.listToAttrs (map (t: lib.nameValuePair t.name t.binary) selected);
   };
 }

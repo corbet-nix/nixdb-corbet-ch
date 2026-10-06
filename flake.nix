@@ -25,7 +25,13 @@
     };
   };
 
-  outputs = { self, nixpkgs, nixidy, nixk3s }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      nixidy,
+      nixk3s,
+    }:
     let
       lib = nixpkgs.lib;
 
@@ -75,7 +81,8 @@
 
       # `nix flake check` evaluates none of the module outputs on its own, so a green check on this
       # repository without these three files would cover nothing but flake syntax.
-      checks = forAllSystems (system:
+      checks = forAllSystems (
+        system:
         let
           pkgs = pkgsFor system;
 
@@ -113,8 +120,9 @@
           # listens on, or one whose data directory is not mounted where the engine writes -- none
           # of that is an eval error and all of it is an outage.
           cluster-render = import ./checks/cluster-render.nix { inherit pkgs lib env; };
-        });
+        }
+      );
 
-      formatter = forAllSystems (system: (pkgsFor system).nixpkgs-fmt);
+      formatter = forAllSystems (system: (pkgsFor system).nixfmt-rfc-style);
     };
 }

@@ -12,7 +12,14 @@
 # THAT something was refused. For the ordering guard in particular, half of what is being checked is
 # whether the refusal names both workloads and both numbers -- a refusal that does not is only half
 # a guard, since the whole point is that a person has to move one of them deliberately.
-{ pkgs, lib, nixidy, appsModule, addressingModule, clusterModule }:
+{
+  pkgs,
+  lib,
+  nixidy,
+  appsModule,
+  addressingModule,
+  clusterModule,
+}:
 let
   base = {
     nixidy.target.repository = "https://example.com/example-org/example-gitops.git";
@@ -23,27 +30,38 @@ let
     };
   };
 
-  mkEnv = values: nixidy.lib.mkEnv {
-    inherit pkgs;
-    modules = [ appsModule addressingModule clusterModule base values ];
-  };
+  mkEnv =
+    values:
+    nixidy.lib.mkEnv {
+      inherit pkgs;
+      modules = [
+        appsModule
+        addressingModule
+        clusterModule
+        base
+        values
+      ];
+    };
 
-  renders = values:
-    (builtins.tryEval (builtins.seq (mkEnv values).environmentPackage.drvPath true)).success;
+  renders =
+    values: (builtins.tryEval (builtins.seq (mkEnv values).environmentPackage.drvPath true)).success;
 
   # The assertions themselves rather than the throw they eventually cause.
-  failures = values:
-    map (a: a.message)
-      (lib.filter (a: !a.assertion) (mkEnv values).config.nixidy.assertions);
+  failures =
+    values: map (a: a.message) (lib.filter (a: !a.assertion) (mkEnv values).config.nixidy.assertions);
 
   # Cross-root invariants now belong to the shared factory. One bad declaration must therefore
   # produce one factory diagnostic, not the same sentence once from the factory and once from the
   # retired translator.
-  failsExactlyOnceWith = infix: values:
+  failsExactlyOnceWith =
+    infix: values:
     let
-      result = builtins.tryEval (lib.length (lib.filter
-        (assertion: !assertion.assertion && lib.hasInfix infix assertion.message)
-        (mkEnv values).config.nixidy.assertions));
+      result = builtins.tryEval (
+        lib.length (
+          lib.filter (assertion: !assertion.assertion && lib.hasInfix infix assertion.message)
+            (mkEnv values).config.nixidy.assertions
+        )
+      );
     in
     result.success && result.value == 1;
 
@@ -61,20 +79,26 @@ let
     nixdb.operators.op = {
       operator = "cnpg";
       slot = 33;
-      manifests = [ "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: op\n  namespace: example-dbs\n" ];
+      manifests = [
+        "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: op\n  namespace: example-dbs\n"
+      ];
     };
     nixdb.instances = {
       pg-older = {
         engine = "postgres";
         version = "17";
         slot = 34;
-        manifests = [ "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: pg-older\n  namespace: example-dbs\nspec:\n  instances: 1\n" ];
+        manifests = [
+          "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: pg-older\n  namespace: example-dbs\nspec:\n  instances: 1\n"
+        ];
       };
       pg-newer = {
         engine = "postgres";
         version = "18";
         slot = 35;
-        manifests = [ "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: pg-newer\n  namespace: example-dbs\nspec:\n  instances: 1\n" ];
+        manifests = [
+          "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: pg-newer\n  namespace: example-dbs\nspec:\n  instances: 1\n"
+        ];
       };
       sql = {
         engine = "mariadb";
@@ -82,7 +106,10 @@ let
         slot = 36;
         createNamespace = true;
         state.data.hostPath = "/example/data/sql";
-        credentials = { secret = "example-sql-root"; key = "rootPassword"; };
+        credentials = {
+          secret = "example-sql-root";
+          key = "rootPassword";
+        };
       };
     };
     nixdb.tools.browser = {
@@ -137,7 +164,9 @@ let
       namespace = "example-dbs";
       createNamespace = false;
       project = "example-data";
-      yamls = [ "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: op\n  namespace: example-dbs\n" ];
+      yamls = [
+        "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: op\n  namespace: example-dbs\n"
+      ];
     };
   };
   emptyManifestsDeliveredCfg = (mkEnv emptyManifestsDelivered).config;
@@ -156,113 +185,129 @@ let
     # THE INTERLOCK. An instance of a managed engine with no operator is a custom resource nothing
     # reads: accepted by the API server, reported healthy by the syncing controller, and never a
     # database.
-    managed-instance-with-no-operator =
-      lib.recursiveUpdate goodTier { nixdb.operators.op.enable = false; };
+    managed-instance-with-no-operator = lib.recursiveUpdate goodTier {
+      nixdb.operators.op.enable = false;
+    };
 
     # A managed instance IS its custom resource. With none, the Application is empty.
-    managed-instance-with-no-resource =
-      lib.recursiveUpdate goodTier { nixdb.instances.pg-newer.manifests = lib.mkForce [ ]; };
+    managed-instance-with-no-resource = lib.recursiveUpdate goodTier {
+      nixdb.instances.pg-newer.manifests = lib.mkForce [ ];
+    };
 
     # The reverse: a self-managed engine is rendered in full by the grammar, so verbatim objects
     # here would be a second, untyped copy of what is already being rendered.
-    self-managed-instance-passing-verbatim-objects =
-      lib.recursiveUpdate goodTier { nixdb.instances.sql.manifests = [ "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" ]; };
+    self-managed-instance-passing-verbatim-objects = lib.recursiveUpdate goodTier {
+      nixdb.instances.sql.manifests = [ "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" ];
+    };
 
     # THE ORDERING GUARD: the operator above the instances it manages.
-    operator-ordered-above-its-instances =
-      lib.recursiveUpdate goodTier { nixdb.operators.op.slot = lib.mkForce 39; };
+    operator-ordered-above-its-instances = lib.recursiveUpdate goodTier {
+      nixdb.operators.op.slot = lib.mkForce 39;
+    };
 
     # Every directory the engine writes must be backed by something. The multi-model engine writes
     # three, and an engine that comes up with two of them mounted looks healthy.
-    engine-with-an-unbacked-directory =
-      lib.recursiveUpdate goodTier {
-        nixdb.instances.multimodel = {
-          engine = "arcadedb";
-          version = "26.5.1";
-          slot = 37;
-          state.data.hostPath = "/example/data/multimodel";
-        };
+    engine-with-an-unbacked-directory = lib.recursiveUpdate goodTier {
+      nixdb.instances.multimodel = {
+        engine = "arcadedb";
+        version = "26.5.1";
+        slot = 37;
+        state.data.hostPath = "/example/data/multimodel";
       };
+    };
 
-    engine-with-an-unknown-directory =
-      lib.recursiveUpdate goodTier {
-        nixdb.instances.sql.state.unknown.hostPath = "/example/data/unknown";
-      };
+    engine-with-an-unknown-directory = lib.recursiveUpdate goodTier {
+      nixdb.instances.sql.state.unknown.hostPath = "/example/data/unknown";
+    };
 
-    state-with-no-backing =
-      lib.recursiveUpdate goodTier { nixdb.instances.sql.state.data.hostPath = lib.mkForce null; };
+    state-with-no-backing = lib.recursiveUpdate goodTier {
+      nixdb.instances.sql.state.data.hostPath = lib.mkForce null;
+    };
 
-    state-with-both-backings =
-      lib.recursiveUpdate goodTier { nixdb.instances.sql.state.data.claim = "example-sql-data"; };
+    state-with-both-backings = lib.recursiveUpdate goodTier {
+      nixdb.instances.sql.state.data.claim = "example-sql-data";
+    };
 
     # An engine that establishes its credentials some other way -- naming a Secret for it would
     # render nothing, which is worse than being refused.
-    credentials-on-an-engine-that-reads-none =
-      lib.recursiveUpdate goodTier {
-        nixdb.instances.docs = {
-          engine = "mongo";
-          version = "8.0";
-          slot = 38;
-          state.data.hostPath = "/example/data/docs";
-          credentials = { secret = "example-docs-root"; key = "password"; };
+    credentials-on-an-engine-that-reads-none = lib.recursiveUpdate goodTier {
+      nixdb.instances.docs = {
+        engine = "mongo";
+        version = "8.0";
+        slot = 38;
+        state.data.hostPath = "/example/data/docs";
+        credentials = {
+          secret = "example-docs-root";
+          key = "password";
         };
       };
+    };
 
-    two-workloads-on-one-slot =
-      lib.recursiveUpdate goodTier { nixdb.tools.browser.slot = lib.mkForce 36; };
+    two-workloads-on-one-slot = lib.recursiveUpdate goodTier {
+      nixdb.tools.browser.slot = lib.mkForce 36;
+    };
 
-    two-workloads-creating-one-namespace =
-      lib.recursiveUpdate goodTier { nixdb.tools.browser.namespace = lib.mkForce "example-dbs"; };
+    two-workloads-creating-one-namespace = lib.recursiveUpdate goodTier {
+      nixdb.tools.browser.namespace = lib.mkForce "example-dbs";
+    };
 
     # A Namespace created by a workload rendered below the grammar carries none of the grammar's
     # protection against being pruned -- and everything inside a database namespace is precisely
     # what must survive a manifest slip elsewhere in the tree.
-    directly-rendered-workload-anchoring-a-namespace =
-      lib.recursiveUpdate goodTier { nixdb.operators.op.createNamespace = true; };
+    directly-rendered-workload-anchoring-a-namespace = lib.recursiveUpdate goodTier {
+      nixdb.operators.op.createNamespace = true;
+    };
 
-    tool-passing-verbatim-objects =
-      lib.recursiveUpdate goodTier { nixdb.tools.browser.manifests = [ "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" ]; };
+    tool-passing-verbatim-objects = lib.recursiveUpdate goodTier {
+      nixdb.tools.browser.manifests = [ "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" ];
+    };
 
     # DECLARED IS NOT DELIVERED. An operator with empty `manifests` renders nothing here, which is
     # the supported shape when its chart comes from an application of the consumer's own -- and it
     # was the one door the interlock did not watch. Drop that application and the tier still
     # evaluated green while every managed instance became a custom resource with no reconciler:
     # the exact failure the interlock exists to prevent, reached through the gap in it.
-    operator-declared-with-nothing-delivering-it =
-      lib.recursiveUpdate goodTier { nixdb.operators.op.manifests = lib.mkForce [ ]; };
+    operator-declared-with-nothing-delivering-it = lib.recursiveUpdate goodTier {
+      nixdb.operators.op.manifests = lib.mkForce [ ];
+    };
 
     # AN ENGINE CANNOT BE WOKEN. A wake front holds an HTTP request; a client arriving on 3306
     # while the pod is down gets a refused connection and nothing anywhere notices that anything
     # wanted the engine. The pod sleeps once and stays asleep, which reads as a dead database.
-    engine-idled-to-zero =
-      lib.recursiveUpdate goodTier { nixdb.instances.sql.scaling = "scale-to-zero"; };
+    engine-idled-to-zero = lib.recursiveUpdate goodTier {
+      nixdb.instances.sql.scaling = "scale-to-zero";
+    };
 
     # Nor can the operator: it has no ingress at all, so idling it idles the only thing that would
     # have noticed, and every instance it manages silently stops being reconciled.
-    operator-idled-to-zero =
-      lib.recursiveUpdate goodTier { nixdb.operators.op.scaling = "scale-to-zero"; };
+    operator-idled-to-zero = lib.recursiveUpdate goodTier {
+      nixdb.operators.op.scaling = "scale-to-zero";
+    };
 
     # A budget tunes a probe's timing. For software the catalogue gives no liveness probe -- which
     # here is deliberate rather than missing -- every number in it reaches no object.
-    liveness-budget-for-a-probe-the-software-does-not-have =
-      lib.recursiveUpdate goodTier { nixdb.tools.browser.probeBudget.liveness.periodSeconds = 20; };
+    liveness-budget-for-a-probe-the-software-does-not-have = lib.recursiveUpdate goodTier {
+      nixdb.tools.browser.probeBudget.liveness.periodSeconds = 20;
+    };
 
     # The same guard from the other side: an operator is a controller and has no probes at all.
-    probe-budget-on-a-workload-with-no-probes =
-      lib.recursiveUpdate goodTier { nixdb.operators.op.probeBudget.readiness.timeoutSeconds = 5; };
+    probe-budget-on-a-workload-with-no-probes = lib.recursiveUpdate goodTier {
+      nixdb.operators.op.probeBudget.readiness.timeoutSeconds = 5;
+    };
 
     # The factory has a wider common vocabulary, but adopting it must not silently widen nixdb's
     # established declaration schema. These are unknown options, not values a later guard ignores.
-    factory-only-resource-term =
-      lib.recursiveUpdate goodTier { nixdb.tools.browser.resources.cpuRequest = "10m"; };
+    factory-only-resource-term = lib.recursiveUpdate goodTier {
+      nixdb.tools.browser.resources.cpuRequest = "10m";
+    };
 
-    factory-only-state-backing =
-      lib.recursiveUpdate goodTier { nixdb.instances.sql.state.data.emptyDir = true; };
+    factory-only-state-backing = lib.recursiveUpdate goodTier {
+      nixdb.instances.sql.state.data.emptyDir = true;
+    };
 
-    factory-variable-shaped-credentials =
-      lib.recursiveUpdate goodTier {
-        nixdb.instances.sql.credentials.keys.MARIADB_ROOT_PASSWORD = "rootPassword";
-      };
+    factory-variable-shaped-credentials = lib.recursiveUpdate goodTier {
+      nixdb.instances.sql.credentials.keys.MARIADB_ROOT_PASSWORD = "rootPassword";
+    };
   };
 
   wronglyRendered = lib.attrNames (lib.filterAttrs (_: v: v) (lib.mapAttrs (_: renders) mustFail));
@@ -270,7 +315,9 @@ let
   # The ordering refusal, read as text. It has to name both workloads and both numbers, because
   # nothing here moves either of them and a person has to.
   orderingMessage =
-    let msgs = failures mustFail.operator-ordered-above-its-instances; in
+    let
+      msgs = failures mustFail.operator-ordered-above-its-instances;
+    in
     if msgs == [ ] then "" else lib.head msgs;
 
   orderingMessageNames =
@@ -283,7 +330,11 @@ let
   # reader has to go and find that out from somewhere else -- which is the whole failure this
   # catalogue exists to prevent.
   unbackedMessage =
-    let msgs = lib.filter (m: lib.hasInfix "multimodel" m) (failures mustFail.engine-with-an-unbacked-directory); in
+    let
+      msgs = lib.filter (m: lib.hasInfix "multimodel" m) (
+        failures mustFail.engine-with-an-unbacked-directory
+      );
+    in
     if msgs == [ ] then "" else lib.head msgs;
 
   unbackedMessageNames =
@@ -293,16 +344,16 @@ let
 
   results = {
     # ── The floor ─────────────────────────────────────────────────────────────────────────────
-    "an empty tier defines no app in the grammar at all" =
-      emptyCfg.nixk3s.apps == { };
+    "an empty tier defines no app in the grammar at all" = emptyCfg.nixk3s.apps == { };
 
     # The renderer defines applications of its own regardless of what is declared, so "adds
     # nothing" is asserted as a DIFFERENCE against an empty tier rather than against `{ }` -- which
     # also pins the other half in one expression: a declared tier contributes exactly its own
     # workloads to the render, by either route, and not one object more.
     "a declared tier's whole contribution to the render is exactly the workloads it declares" =
-      sorted (lib.subtractLists (lib.attrNames emptyCfg.applications) (lib.attrNames goodCfg.applications))
-      == sorted (goodCfg.nixdb.renderedByGrammar ++ goodCfg.nixdb.renderedDirectly);
+      sorted (
+        lib.subtractLists (lib.attrNames emptyCfg.applications) (lib.attrNames goodCfg.applications)
+      ) == sorted (goodCfg.nixdb.renderedByGrammar ++ goodCfg.nixdb.renderedDirectly);
 
     "an empty tier reports nothing through any factory delivery kind, and claims no slots" =
       emptyCfg.nixdb.renderedByGrammar == [ ]
@@ -311,8 +362,9 @@ let
       && emptyCfg.nixdb.clusterSlots == { }
       && emptyCfg.nixdb.slots == { };
 
-    "an empty tier raises no assertion of its own -- an unused module must be silent" =
-      lib.all (a: a.assertion) emptyCfg.nixidy.assertions;
+    "an empty tier raises no assertion of its own -- an unused module must be silent" = lib.all (
+      a: a.assertion
+    ) emptyCfg.nixidy.assertions;
 
     # ── The control ───────────────────────────────────────────────────────────────────────────
     "a complete tier renders" = renders goodTier;
@@ -324,20 +376,26 @@ let
 
     "an externally delivered operator is reported as a reference rather than as a direct render" =
       emptyManifestsDeliveredCfg.nixdb.notRendered == [ "op" ]
-      && emptyManifestsDeliveredCfg.nixdb.renderedDirectly == [ "pg-newer" "pg-older" ];
+      &&
+        emptyManifestsDeliveredCfg.nixdb.renderedDirectly == [
+          "pg-newer"
+          "pg-older"
+        ];
 
     # ── Occupancy: every position this tier holds is visible to the band model ────────────────
     # The grammar-rendered half arrives through `addressingOf`; everything else would be invisible,
     # so it is reserved. Asserted as the EXACT set, because a reservation missing one workload is
     # precisely the bug this exists to prevent — one live address quietly reading as free.
     "every workload the grammar does not render reserves its position" =
-      sorted (lib.attrNames addressedCfg.nixk3s.addressing.reservations)
-      == [ "op" "pg-newer" "pg-older" ];
+      sorted (lib.attrNames addressedCfg.nixk3s.addressing.reservations) == [
+        "op"
+        "pg-newer"
+        "pg-older"
+      ];
 
     "the grammar-rendered workloads are NOT reserved -- they claim their slot as apps" =
-      lib.intersectLists
-        (lib.attrNames addressedCfg.nixk3s.addressing.reservations)
-        addressedCfg.nixdb.renderedByGrammar == [ ];
+      lib.intersectLists (lib.attrNames addressedCfg.nixk3s.addressing.reservations) addressedCfg.nixdb.renderedByGrammar
+      == [ ];
 
     "a reservation carries the tier's origin and the workload's own slot" =
       addressedCfg.nixk3s.addressing.reservations.pg-older.slot == 34
@@ -345,14 +403,21 @@ let
 
     # With no origin there is no band to be counted in, so claiming a position in a space this tier
     # was never bound to would be a lie rather than a reservation.
-    "a tier that names no origin reserves nothing" =
-      goodCfg.nixk3s.addressing.reservations == { };
+    "a tier that names no origin reserves nothing" = goodCfg.nixk3s.addressing.reservations == { };
 
     "self-managed engines and tooling go through the app grammar" =
-      sorted goodCfg.nixdb.renderedByGrammar == [ "browser" "schema" "sql" ];
+      sorted goodCfg.nixdb.renderedByGrammar == [
+        "browser"
+        "schema"
+        "sql"
+      ];
 
     "an operator's delivery and every managed instance go one level below it, countably" =
-      sorted goodCfg.nixdb.renderedDirectly == [ "op" "pg-newer" "pg-older" ];
+      sorted goodCfg.nixdb.renderedDirectly == [
+        "op"
+        "pg-newer"
+        "pg-older"
+      ];
 
     "the two sides are disjoint and together account for every declared workload" =
       lib.intersectLists goodCfg.nixdb.renderedByGrammar goodCfg.nixdb.renderedDirectly == [ ]
@@ -360,7 +425,11 @@ let
       && lib.length (goodCfg.nixdb.renderedByGrammar ++ goodCfg.nixdb.renderedDirectly) == 6;
 
     "the grammar receives exactly the workloads it renders, with the engine's own knowledge filled in" =
-      lib.attrNames goodCfg.nixk3s.apps == [ "browser" "schema" "sql" ]
+      lib.attrNames goodCfg.nixk3s.apps == [
+        "browser"
+        "schema"
+        "sql"
+      ]
       && goodCfg.nixk3s.apps.sql.image == "mariadb:11.8"
       && goodCfg.nixk3s.apps.sql.ports.mysql.number == 3306
       && goodCfg.nixk3s.apps.sql.state.data.mountPath == "/var/lib/mysql"
@@ -428,7 +497,14 @@ let
       && goodCfg.applications.pg-newer.compareOptions.serverSideDiff == "ServerSideDiff=true";
 
     "the slot report covers every workload that claims one, on both sides of the render split" =
-      goodCfg.nixdb.slots == { op = 33; pg-older = 34; pg-newer = 35; sql = 36; browser = 40; schema = 41; }
+      goodCfg.nixdb.slots == {
+        op = 33;
+        pg-older = 34;
+        pg-newer = 35;
+        sql = 36;
+        browser = 40;
+        schema = 41;
+      }
       && goodCfg.nixdb.clusterSlots == goodCfg.nixdb.slots;
 
     "the operator's chart coordinates are published WITHOUT a version -- a version here would be a second pin nothing keeps honest" =
@@ -438,21 +514,25 @@ let
       };
 
     "the grammar-rendered workloads carry the declaring origin, so the band model governs their slots" =
-      (mkEnv (lib.recursiveUpdate goodTier {
-        nixdb.clusterPlatform.origin = "nixdb";
-        nixk3s.addressing = {
-          enable = true;
-          bands.example-data = { base = 32; size = 16; };
-          bindings.nixdb = "example-data";
-        };
-      })).config.nixk3s.apps.sql.origin == "nixdb";
+      (mkEnv (
+        lib.recursiveUpdate goodTier {
+          nixdb.clusterPlatform.origin = "nixdb";
+          nixk3s.addressing = {
+            enable = true;
+            bands.example-data = {
+              base = 32;
+              size = 16;
+            };
+            bindings.nixdb = "example-data";
+          };
+        }
+      )).config.nixk3s.apps.sql.origin == "nixdb";
 
     "and without that switch the grammar's apps name no origin at all -- those are the band model's terms, not this module's" =
       goodCfg.nixk3s.apps.sql.origin == null && goodCfg.nixk3s.apps.sql.slot == null;
 
     # ── The failing direction ─────────────────────────────────────────────────────────────────
-    "every guard fires: nothing in the must-fail set renders" =
-      wronglyRendered == [ ];
+    "every guard fires: nothing in the must-fail set renders" = wronglyRendered == [ ];
 
     "the ordering refusal names both workloads and both numbers, because a person has to move one" =
       orderingMessageNames;
@@ -461,28 +541,22 @@ let
       unbackedMessageNames;
 
     "the factory is the single cross-root slot-collision authority" =
-      failsExactlyOnceWith "slot 36 is claimed by 2 workloads"
-        mustFail.two-workloads-on-one-slot;
+      failsExactlyOnceWith "slot 36 is claimed by 2 workloads" mustFail.two-workloads-on-one-slot;
 
     "the factory is the single namespace-anchor collision authority" =
-      failsExactlyOnceWith "Exactly one workload may create a namespace"
-        mustFail.two-workloads-creating-one-namespace;
+      failsExactlyOnceWith "Exactly one workload may create a namespace" mustFail.two-workloads-creating-one-namespace;
 
     "the factory is the single direct-delivery namespace safety authority" =
-      failsExactlyOnceWith "non-grammar renderer cannot stamp"
-        mustFail.directly-rendered-workload-anchoring-a-namespace;
+      failsExactlyOnceWith "non-grammar renderer cannot stamp" mustFail.directly-rendered-workload-anchoring-a-namespace;
 
     "the factory is the single typed-app manifest authority" =
-      failsExactlyOnceWith "rendered in full by the app grammar and also carries whole manifests"
-        mustFail.self-managed-instance-passing-verbatim-objects
-      && failsExactlyOnceWith "rendered in full by the app grammar and also carries whole manifests"
-        mustFail.tool-passing-verbatim-objects;
+      failsExactlyOnceWith "rendered in full by the app grammar and also carries whole manifests" mustFail.self-managed-instance-passing-verbatim-objects
+      && failsExactlyOnceWith "rendered in full by the app grammar and also carries whole manifests" mustFail.tool-passing-verbatim-objects;
   };
 
   failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) results);
 in
-if failed == [ ]
-then
+if failed == [ ] then
   pkgs.writeText "nixdb-cluster-eval" ''
     control renders, the floor holds, and every guard fires:
     ${lib.concatMapStringsSep "\n" (n: "  refused: ${n}") (lib.attrNames mustFail)}
@@ -491,6 +565,7 @@ else
   throw ''
     nixdb: cluster-eval check failed. Failing assertions:
     ${lib.concatMapStringsSep "\n" (f: "  - ${f}") failed}
-    ${lib.optionalString (wronglyRendered != [ ])
-      "Declarations that rendered but had to be refused: ${lib.concatStringsSep ", " wronglyRendered}"}
+    ${lib.optionalString (
+      wronglyRendered != [ ]
+    ) "Declarations that rendered but had to be refused: ${lib.concatStringsSep ", " wronglyRendered}"}
   ''

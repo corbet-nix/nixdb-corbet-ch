@@ -25,7 +25,9 @@
 
   # A cluster fact the app grammar refuses to guess: which node holds the directories that
   # node-path state lives on. Set once here instead of on every engine.
-  nixk3s.appPlatform.hostPathNodeSelector = { "kubernetes.io/hostname" = "example-node"; };
+  nixk3s.appPlatform.hostPathNodeSelector = {
+    "kubernetes.io/hostname" = "example-node";
+  };
 
   # The band model, with the layout a consumer would supply. Every value is invented: the model
   # ships no band, no base and no binding, because which category owns which run of the number
@@ -143,7 +145,10 @@
       # Deliberately tag-only, so the render sees the grammar's unpinned-image warning fire as well
       # as the pinned path further down.
       state.data.hostPath = "/example/state/mysql";
-      credentials = { secret = "example-mysql-root"; key = "rootPassword"; };
+      credentials = {
+        secret = "example-mysql-root";
+        key = "rootPassword";
+      };
     };
 
     # Three ports, three separate state directories, and a wire protocol that is not its own
@@ -163,10 +168,19 @@
       adopt = true;
       state = {
         data.hostPath = "/example/state/multimodel/databases";
-        config = { hostPath = "/example/state/multimodel/config"; hostPathType = "DirectoryOrCreate"; };
-        backup = { hostPath = "/example/state/multimodel/backups"; hostPathType = "DirectoryOrCreate"; };
+        config = {
+          hostPath = "/example/state/multimodel/config";
+          hostPathType = "DirectoryOrCreate";
+        };
+        backup = {
+          hostPath = "/example/state/multimodel/backups";
+          hostPathType = "DirectoryOrCreate";
+        };
       };
-      credentials = { secret = "example-multimodel-root"; key = "rootPassword"; };
+      credentials = {
+        secret = "example-multimodel-root";
+        key = "rootPassword";
+      };
       env.JAVA_OPTS = "-Darcadedb.server.rootPassword=$(ROOT_PW) -Darcadedb.server.databaseDirectory=/arcade_db";
     };
   };
