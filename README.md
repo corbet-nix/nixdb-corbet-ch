@@ -1,371 +1,346 @@
 # nixdb
 
-**The database tier, declared: the engines other workloads depend on, the operator that manages
-them, and every database client a person installs on a host — with the knowledge that
-makes each one actually run.**
+`nixdb` declares the database tier of a NixOS fleet. It catalogues the operators and engines that
+run as Kubernetes workloads, the tooling that connects to them from inside the cluster, and every
+database client a person installs on a host, on both Nix and Arch-family systems.
 
-It renders no Kubernetes object of its own. Everything expressible as an app is expressed in
-[nixk3s](https://github.com/corbet-nix/nixk3s-corbet-ch)'s app grammar; what this repository adds
-is the one thing that grammar cannot know — what a database *is*.
+The repository owns no renderer. The cluster module projects catalogue knowledge into
+[nixk3s](https://github.com/corbet-nix/nixk3s-corbet-ch)'s app grammar and its shared
+catalogue-consumer factory, and a [nixidy](https://github.com/arnarg/nixidy) environment renders the
+result. The host side is plain option data plus two backends: a NixOS module that installs packages,
+and a policy module that publishes pacman, AUR and nixpkgs name lists for a host's own reconciler.
 
-## What this is
+## What it contains
 
-A catalogue in two halves and one option namespace, `nixdb`, like every repository in this family.
+- `lib/engines.nix` — the cluster catalogue in three groups: `operators` (software that reconciles
+  instances of an engine; currently `cnpg`), `engines` (the databases themselves: `postgres`,
+  `mariadb`, `mongo`, `arcadedb`) and `tooling` (software that connects to the engines rather than
+  being one: `whodb`, `chartdb`). Each entry carries container ports, container-internal state
+  paths, environment, entrypoint arguments, probe shape and timing, idleability, and a note.
+- `lib/clients.nix` — the host catalogue, ten packages in four groups: `wire` (4), `universal` (2),
+  `file` (4) and `operator` (0). Each entry records the pacman name, whether it is AUR-only, the
+  nixpkgs attribute (or `null` when none exists), the command it installs, and its group-specific
+  field.
+- `modules/cluster.nix` — the declaration surface (`nixdb.operators`, `nixdb.instances`,
+  `nixdb.tools`), domain adapters and evaluation-time guards.
+- `modules/clients.nix` — the client selection surface and the computed package-name lists. It is
+  also the Arch backend.
+- `modules/nixos.nix` — the NixOS backend: force-evaluates and installs the selected nixpkgs
+  attributes, and warns for stale mappings and unavailable packages.
 
-**[`lib/engines.nix`](lib/engines.nix)** — what the tier can run, in three groups because the tier
-genuinely contains three kinds of thing: `operators` (software that reconciles instances of an
-engine), `engines` (the databases themselves), and `tooling` (something that connects to them
-rather than being one). Each entry carries the engine's own knowledge: which port it listens on,
-which directories it writes and what is lost when one is not mounted, how long a cold start takes
-before a probe means anything, which variable its root credential arrives in, which client speaks
-to it.
+## Flake outputs
 
-**[`lib/clients.nix`](lib/clients.nix)** — what a person installs on a **host**, in four groups
-because a database tool is one of four things: `wire` clients (a shell for exactly one engine's
-protocol), `universal` clients (several protocols through drivers, so they name none),
-`file` clients (open a database on disk — no server, no port, no connection string), and `operator`
-clients (a plugin that drives an operator's control plane, never a database). Ordinary packages with
-`arch`/`nixpkgs` names, resolved by a policy module and installed by two real backends.
+| Output | Value |
+|---|---|
+| `nixidyModules.nixdb`, `nixidyModules.default` | `modules/cluster.nix`, the cluster declaration module. Compose it into a nixidy environment alongside `nixk3s.nixidyModules.apps`. |
+| `nixosModules.nixdb`, `nixosModules.default` | `modules/nixos.nix`, importing the client policy module and installing the selection. |
+| `systemManagerModules.nixdb`, `systemManagerModules.default` | `modules/clients.nix`, the policy-only client module for a system-manager or other non-NixOS host. |
+| `lib.clientsPolicy` | `modules/clients.nix` as a module path. |
+| `lib.cluster` | Alias of `nixidyModules.nixdb`. |
+| `lib.engines` | The evaluated `lib/engines.nix` catalogue. |
+| `lib.clients` | The evaluated `lib/clients.nix` catalogue. |
+| `checks.clients-eval`, `checks.cluster-eval`, `checks.cluster-render` | The three checks described below, on `x86_64-linux`. |
+| `formatter` | `nixfmt-rfc-style`. |
 
-**Every database client in this family is catalogued here.** Nothing about "it is a terminal
-program" or "a developer uses it" splits a database tool away from the repository whose subject is
-databases. The boundary that decides the next candidate is one question — does the tool exist in
-order to read, write or inspect a *database*, over a protocol or off a disk? — and "handles
-structured data" is deliberately not that question: a JSON processor and a spreadsheet TUI belong
-to the universal terminal shelf even though both can be pointed at a database file.
+There are no `packages` outputs.
+
+## Usage
+
+### Cluster plane
+
+The cluster module must be evaluated by a nixidy environment that also imports nixk3s's app grammar.
+When `nixdb.clusterPlatform.origin` is used, import nixk3s's addressing module as well.
 
 ```nix
-# Cluster plane — composed into a nixidy environment ALONGSIDE nixk3s's app grammar.
-# Every value below is a fleet fact the consumer supplies; this repository ships none of them.
-nixdb.clusterPlatform = { namespace = "…"; project = "…"; origin = "nixdb"; };
+nixidy.lib.mkEnv {
+  inherit pkgs;
+  modules = [
+    nixk3s.nixidyModules.apps
+    nixk3s.nixidyModules.addressing # when origin is set
+    nixdb.nixidyModules.default
+    ({ ... }: {
+      nixdb.clusterPlatform = {
+        namespace = "databases";
+        project = "data";
+      };
 
-nixdb.operators.pg-operator = { operator = "cnpg"; slot = N; manifests = [ … ]; };
-nixdb.instances = {
-  # A ladder: two majors, side by side, permanently. Both above the operator's slot.
-  postgres-older = { engine = "postgres"; version = "17"; slot = N + 1; manifests = [ … ]; };
-  postgres-newer = { engine = "postgres"; version = "18"; slot = N + 2; manifests = [ … ]; };
-  sql = { engine = "mariadb"; version = "11.8"; slot = …;
-          state.data.hostPath = "…";                       # where inside the container is ours
-          credentials = { secret = "…"; key = "…"; }; };    # by name, never by value
-};
-nixdb.tools.browser = { tool = "whodb"; version = "…"; exposure = "nb"; … };
-nixdb.tools.diagram = { tool = "chartdb"; version = "…"; exposure = "nb";
-                        scaling = "scale-to-zero"; wake = "keda";   # whether it idles, and by what
-                        probeBudget.readiness.failureThreshold = N; # the timing only, never the question
-                      };
+      nixdb.operators.pg = {
+        operator = "cnpg";
+        slot = 33;
+        manifests = [ /* the operator's rendered chart objects, as YAML strings */ ];
+      };
 
-# Host plane — the clients. Four groups, ten packages, every name verified against upstream Arch,
-# the AUR and a FORCED nixpkgs attribute.
-nixdb.clients.wire      = [ "psql" "pgcli" "mariadb" "mongosh" ];
-nixdb.clients.universal = [ "usql" "rainfrog" ];
-nixdb.clients.file      = [ "sqlite" "sqlcipher" "bbolt" "boltbrowser" ];
+      nixdb.instances.db-older = {
+        engine = "postgres";
+        version = "17";
+        slot = 34;
+        manifests = [ /* a Cluster custom resource, as a YAML string */ ];
+      };
 
-# On Arch, publish the two lists to the host's own reconciler — they are separate because ONE AUR
-# name in a pacman list aborts the whole transaction.
-nixarch.packages.pacman = config.nixdb.clients.archPackages;
-nixarch.packages.aur    = config.nixdb.clients.aurPackages;
+      nixdb.instances.sql = {
+        engine = "mariadb";
+        version = "11.8";
+        slot = 35;
+        state.data.hostPath = "/srv/databases/mysql";
+        credentials = {
+          secret = "sql-root";
+          key = "rootPassword";
+        };
+      };
+
+      nixdb.tools.browser = {
+        tool = "whodb";
+        version = "0.0.0";
+        namespace = "browser";
+        exposure = "nb";
+        slot = 40;
+        state.data.hostPath = "/srv/databases/browser";
+        envFromSecrets = [ "browser-connections" ];
+      };
+    })
+  ];
+}
 ```
 
-## It consumes the app grammar; it does not reimplement Kubernetes
+Every namespace, path, Secret name and slot above is an example value. The repository ships none of
+them.
 
-`modules/cluster.nix` is constructed by nixk3s's shared catalogue-consumer factory. It supplies
-three catalogue roots and only nixdb's bounded adapters: operators dispatch to manifests or
-references, managed instances dispatch to manifests, and self-managed engines plus tools dispatch
-to typed apps. The factory defines those apps into `nixk3s.apps`; the grammar renders the
-Application, Namespace, Deployment and Service. Import the grammar alongside this module — it is a
-hard requirement, and a version that quietly rendered its own Deployments when the grammar was
-absent would be the second implementation this repository exists to avoid.
+### Host plane, NixOS
 
-`nixk3s` is therefore both the source of the exported consumer factory and the real grammar used by
-the checks. `nixidy` remains checks-only. A consuming environment still composes nixdb's exported
-module beside nixk3s's app grammar and, when `clusterPlatform.origin` is set, its addressing module.
+```nix
+{
+  imports = [ inputs.nixdb.nixosModules.default ];
 
-**Two things the grammar cannot express**, and this repository says so rather than working around
-it silently. The grammar renders a Deployment for every app, unconditionally, from a required
-`image` — so it cannot express an Application carrying only passed-through objects, which is
-exactly the shape of an operator's vendor chart output and of an operator-managed instance's custom
-resource. Both land on the renderer's own `applications.<name>` with their object text taken as a
-**value**, for a second reason beyond that one: a custom resource's schema belongs to the
-operator's API version and a chart's object set to its vendor's release, so a copy rendered here
-would be a permanently lagging second opinion about somebody else's API. `nixdb.renderedDirectly`
-lists every workload that took that route, so the untyped side of the tier is *countable* — a
-boundary nobody measures becomes the architecture. Full reasoning:
-[`studies/an-operator-managed-instance-is-not-a-deployment.md`](studies/an-operator-managed-instance-is-not-a-deployment.md).
+  nixdb.clients.wire = [ "psql" "mariadb" ];
+  nixdb.clients.file = [ "sqlite" ];
+}
+```
 
-Those two also carry **server-side apply and server-side diff**, and that is not a preference: an
-operator's custom resource definitions are large enough that a client-side apply overruns the
-262144-byte annotation Kubernetes keeps the last-applied state in, and the apply simply fails.
+### Host plane, Arch-family host
 
-The workloads the grammar *does* render reach the same two settings through `adopt`, per workload
-and defaulting to false — and there it is a **decision** rather than a physical limit. Whether an
-object with a workload's identity is already in the cluster is that cluster's **history**, never a
-property of the software: the same engine at the same version is taken over where it has been
-running for a year and created fresh where the cluster is a week old, so it is a value on the
-declaration and could not be a catalogue entry. It matters most on exactly what this repository
-declares — a rendered spec is never byte-identical to the YAML it replaces, and durable state
-forces `Recreate`, so the diff a client-side apply invents against a live object is a database
-going down rather than a rollout nobody notices.
+On a non-NixOS host, `systemManagerModules.default` computes the lists; the host wires them into its
+own reconciler. This module does not assign into another namespace itself.
 
-## One engine is not one version
+```nix
+{
+  imports = [ inputs.nixdb.systemManagerModules.default ];
 
-The hardest-won thing here, and the reason **no entry in the catalogue carries a version** and
-`version` is required with no default anywhere in this repository.
+  nixdb.clients = {
+    wire = [ "mongosh" ];
+    universal = [ "usql" ];
+    file = [ "bbolt" ];
+  };
 
-Real tiers run several majors of one engine **side by side, permanently and on purpose**: existing
-applications stay on the major they were qualified against, new ones onboard to the newest, and the
-two are separate objects with separate storage that happen to speak the same protocol on the same
-port. That is not a migration in progress. It is a **ladder**, and it is the steady state — so a
-catalogue entry is a *kind* of engine rather than a copy of one, and nothing here can answer "which
-version of Postgres is this cluster on", a question with no answer.
+  # In the host's own configuration, where the nixarch namespace exists:
+  nixarch.packages.pacman = config.nixdb.clients.archPackages;
+  nixarch.packages.aur = config.nixdb.clients.aurPackages;
+}
+```
 
-It has a second consequence that surprises people: **a port is not an identity here.** Both rungs
-listen on the engine's canonical port in two different Services, and the multi-model engine
-additionally speaks the Postgres wire protocol on that same number through a plugin. Three objects,
-one port number, no conflict.
+## Options
 
-## An operator sits below the instances it manages
+### `nixdb.clients`
 
-Where a fleet maps its workloads onto an ordered identity space, an operator takes the position
-immediately **below** the group it manages, and its instances follow above it. An operator and its
-instances are one subsystem, and a subsystem reads correctly only when the thing that reconciles
-comes before the things it reconciles.
+Defined in `modules/clients.nix`.
 
-This is a **guard over a relationship, never an allocator**: nothing here assigns a number, moves
-one, or contains one. The inverted ordering fails eval, naming both workloads and both numbers,
-because a slot is a live identity in every space a fleet maps it into and only a person can move one
-knowingly. `checks/cluster-eval.nix` asserts the *text* of that refusal, since a guard that fires
-without naming what to fix is only half a guard.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixdb.clients.wire` | list of one of `psql`, `pgcli`, `mariadb`, `mongosh` | `[]` | Clients that speak exactly one engine's wire protocol. |
+| `nixdb.clients.universal` | list of one of `usql`, `rainfrog` | `[]` | Clients that speak several protocols through drivers. |
+| `nixdb.clients.file` | list of one of `sqlite`, `sqlcipher`, `bbolt`, `boltbrowser` | `[]` | Clients that open an on-disk database with no server. |
+| `nixdb.clients.operator` | list of the empty catalogue | `[]` | Operator control-plane clients. Declared empty on purpose; any selection is refused at evaluation. |
+| `nixdb.clients.selected` | list of attribute sets | computed, read-only, internal | Resolved catalogue entries for every selection, in one flat list. |
+| `nixdb.clients.archPackages` | list of strings | computed, read-only | Selected pacman names that come from an official Arch repository. |
+| `nixdb.clients.aurPackages` | list of strings | computed, read-only | Selected names that must come from the AUR. Never intersects `archPackages`. |
+| `nixdb.clients.nixosPackages` | list of strings | computed, read-only | Selected nixpkgs attribute paths; entries whose catalogue `nixpkgs` is `null` are absent. |
+| `nixdb.clients.unavailableOnNixos` | list of strings | computed, read-only | Selected catalogue names with no nixpkgs derivation at all. |
+| `nixdb.clients.binaries` | attribute set of strings | computed, read-only | Catalogue name to the command actually installed. |
 
-Which **range** those numbers may come from is a different question, answered by nixk3s's band
-model. `nixdb.clusterPlatform.origin` is the one switch that hands the tier's slots to it when it
-is part of the same render.
+### `nixdb.clusterPlatform`
 
-## What belongs here, and what does not
+Defined by the nixk3s consumer factory; this module sets the `project` default.
 
-The placement rule, stated in [`lib/engines.nix`](lib/engines.nix)'s own header so the next
-candidate is decidable rather than argued:
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixdb.clusterPlatform.namespace` | string | no default set here | Namespace the tier uses. Supplied by the consumer. |
+| `nixdb.clusterPlatform.project` | string | `"default"` (set by this module) | nixidy project that rendered Applications belong to. |
+| `nixdb.clusterPlatform.origin` | null or string | `null` | Named band-model origin for grammar-rendered workloads. Setting it hands their slots to nixk3s's addressing model. |
 
-> Does the thing **store** the data other software depends on, **manage** something that does, or
-> exist only to **inspect** one? Yes → here. No → whichever repository owns the thing it actually
-> is.
+### Cluster declarations
 
-"Has a database in it" is *not* the test, and that clause matters more than it looks: nearly every
-self-hosted application ships or requires a database, and if proximity to one were the test this
-catalogue would swallow the whole application layer. A wiki that keeps its pages in Postgres is a
-wiki; the Postgres is ours.
+Declarations live under `nixdb.operators.<name>`, `nixdb.instances.<name>` and
+`nixdb.tools.<name>`. The selector differs per root; the other options below apply to all three
+roots unless the table says otherwise.
 
-**Not the application cookbook's.** [nixapps](https://github.com/corbet-nix/nixapps-corbet-ch)
-describes *ordinary* self-hosted applications — things a person opens, sitting at the leaves of the
-dependency graph, consuming a database. Everything here sits at the root of that graph. That repo's
-own contract says it will never grow "a storage provisioner, a device plugin, a project renderer";
-a database operator is the same kind of thing, and has no home there by that repository's own
-rules.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixdb.operators.<name>.operator` | catalogue operator key (required) | — | Which operator entry to run; currently only `cnpg`. |
+| `nixdb.instances.<name>.engine` | catalogue engine key (required) | — | Which engine entry to run: `postgres`, `mariadb`, `mongo` or `arcadedb`. |
+| `nixdb.tools.<name>.tool` | catalogue tool key (required) | — | Which tooling entry to run: `whodb` or `chartdb`. |
+| `<root>.<name>.namespace` | string (factory option) | factory default | Destination namespace for this workload. |
+| `<root>.<name>.project` | string (factory option) | factory default | nixidy project for this workload. |
+| `<root>.<name>.enable` | bool | `true` | Whether to render this workload. |
+| `<root>.<name>.createNamespace` | bool | `false` | Whether this workload anchors its namespace. Only a grammar-rendered workload may do so. |
+| `<root>.<name>.slot` | null or unsigned integer | `null` | Position in the consumer's ordered identity space. Collisions and operator/instance ordering are refused. |
+| `<root>.<name>.exposure` | one of `"internal"`, `"nb"`, `"public"` | `"internal"` | Reachability class, not an address. Reaches an object only for grammar-rendered workloads. |
+| `<root>.<name>.scaling` | one of `"always"`, `"scale-to-zero"` | `"always"` | Whether the workload is always present or may idle. Refused unless the catalogue marks the software idleable. |
+| `<root>.<name>.wake` | null or one of `"keda"`, `"sablier"` | `null` | Wake front for an idled workload. |
+| `<root>.<name>.adopt` | bool | `false` | Whether the grammar takes over objects already present in the cluster; enables server-side apply and diff for that workload. |
+| `<root>.<name>.probeBudget` | submodule with `readiness` and `liveness` | `{ }` | Timing overrides for catalogue-defined probes. |
+| `<root>.<name>.state` | attribute set of backing submodules | `{ }` | Backing for each directory the catalogue says the software writes. |
+| `<root>.<name>.envFromSecrets` | list of strings | `[]` | Existing Secrets loaded wholesale with `envFrom`. |
+| `<root>.<name>.env` | attribute set of strings | `{ }` | Extra plain environment merged over the catalogue's. |
+| `<root>.<name>.args` | list of strings | `[]` | Arguments appended to the catalogue's entrypoint arguments. |
+| `<root>.<name>.image` | null or string | `null` | Whole image reference replacing the catalogue repository plus version. |
+| `<root>.<name>.manifests` | list of strings | `[]` | Opaque YAML objects delivered for an operator or a managed instance. Refused on a grammar-rendered workload. |
+| `nixdb.instances.<name>.version`, `nixdb.tools.<name>.version` | string | required | The version this declaration runs. Never defaulted. |
+| `nixdb.instances.<name>.credentials` | null or submodule `{ secret, key }` | `null` | Root credential by Secret name and key. Refused for an engine whose catalogue entry names no `rootSecretEnv`. |
 
-**Schema diagramming is explicitly not here.** A diagramming tool reads a schema once and draws it:
-it is a design surface for whoever writes the schema, not an operational surface for whoever runs
-the engine. Nothing in the tier depends on it, and it depends on the tier only the way a screenshot
-depends on a screen. It sits in a different band of the cluster and is not claimed by this
-repository in any form.
+#### `probeBudget`
 
-The one entry closest to that boundary is the **database browser** in `tooling`, and the difference
-is not the direction it points — both read a schema — but what it is for: a browser is how the tier
-is *operated* (open a live database, run a statement, look at what an application actually wrote),
-so it is useless without engines to point at and is deployed alongside them, by whoever runs them.
+Both `probeBudget.readiness` and `probeBudget.liveness` accept the same four fields. `null` keeps the
+catalogue's measured value.
 
-**On the host side, every database tool is claimed.** The engine shells, the multi-engine command
-lines and the file inspectors are all catalogued here — none of them is in
-[nixsh](https://github.com/corbet-nix/nixsh-corbet-ch), the universal terminal-tool shelf, or in
-the development-tooling repository, because one package belongs to one catalogue: on a NixOS host
-they all feed the same package list, so a second entry is a collision rather than a redundancy.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `...probeBudget.<probe>.initialDelaySeconds` | null or unsigned integer | `null` | Delay before the first probe. |
+| `...probeBudget.<probe>.periodSeconds` | null or positive integer | `null` | Interval between probes. |
+| `...probeBudget.<probe>.timeoutSeconds` | null or positive integer | `null` | How long one probe may take. |
+| `...probeBudget.<probe>.failureThreshold` | null or positive integer | `null` | Consecutive failures tolerated. |
 
-The line against that shelf is worth stating precisely, because it is not "terminal tool" and it is
-not "structured data". A JSON processor, a YAML query tool and a spreadsheet TUI all read structured
-data and none of them is a database client; the spreadsheet TUI even has a SQLite loader, among two
-dozen file formats, and stays where it is because opening a database file is not what it is *for*.
-Everything here is a tool whose entire purpose is a database.
+A budget for a probe the catalogue does not define is refused.
 
-Also **not here**: capacity of any kind. Replica counts, heap sizes, resource requests and limits,
-storage sizes, node selectors. Those are decisions about one site's hardware, and this repository
-supplies what software needs in order to be *correct*, never what it needs in order to be the right
-*size*. `env` is where a consumer merges its own tuning in.
+#### `state.<directory>`
 
-## A probe, and idling, split down the same line
+Keys are the directory names the catalogue entry declares (`data`, `config`, `backup`, ...). Every
+directory the software writes must be backed.
 
-Two places where the same term looks like one decision and is really two, and both are refused
-rather than merged.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `...state.<directory>.claim` | null or string | `null` | Name of an existing PersistentVolumeClaim. |
+| `...state.<directory>.hostPath` | null or string | `null` | Path on the node. Exactly one of `claim` and `hostPath` must be set. |
+| `...state.<directory>.hostPathType` | one of `"Directory"`, `"DirectoryOrCreate"` | `"Directory"` | Whether a missing node path is an error or is created. |
+| `...state.<directory>.readOnly` | bool | `false` | Mount the directory read-only. |
 
-**A probe asks a question, and a cluster pays for it.** *What* it asks — which port, which path,
-and whether there is a liveness probe at all — is a property of the software and lives in the
-catalogue. A liveness probe is only knowledge when the software has an endpoint that tells a
-*wedged* process from a *starting* one: the schema visualiser has one (it serves static files, so
-answering the index is the whole health question), and almost nothing else here does, which is why
-`liveness` is null on every engine and that is a decision rather than an omission — an engine
-mid-recovery answers exactly like a dead one, and restarting it restarts the recovery. The *budget*
-— the delay, the period, the timeout, the number of failures — is measured against hardware, so the
-catalogue carries the measured default and `probeBudget` overrides the timing, per workload. It can
-never reach the port or the path: a cluster that wants a different budget has different disks, and
-a cluster that wants a different endpoint has learned something about the software and belongs in
-the catalogue. A budget for a probe the catalogue does not define is refused, because every number
-in it would reach no object.
+#### `credentials`
 
-**An engine is never idled to zero, and that is about the protocol.** Scale-to-zero works because a
-wake front *sees* a request for a workload that is down, holds it, starts the workload and replays
-it — and every front that exists does that over HTTP. A client opening 5432 while the pod is asleep
-gets a refused connection immediately, with nothing anywhere having noticed that something wanted
-the engine; the pod sleeps once and stays asleep. So `idleable` is a catalogue fact (false on every
-operator and engine, true on both tooling entries), while *whether* an idleable workload is actually
-idled, and by which front, is the deployment's decision and lives in `scaling` and `wake`. Asking
-for it on an engine fails eval.
+Instances only.
 
-## The verification contract, and what it already found
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `...credentials.secret` | string | required | Name of an existing Secret holding the root credential. |
+| `...credentials.key` | string | required | Key inside that Secret. |
 
-No name enters `lib/clients.nix` without passing four independent sources, because no two of them
-answer the same question: archlinux.org's package search API (upstream Arch — the only authority for
-`aur = false`), the AUR RPC (the authority for `aur = true`), the nixpkgs attribute **forced** rather
-than looked up, and `pacman -Si` for information only. Plus two cross-checks a name existing on both
-platforms cannot pass alone: `meta.homepage` against pacman's `URL`, and the actual contents of
-`bin/`. [`experiments/verify-package-names.sh`](experiments/verify-package-names.sh) runs all of it,
-reading names out of the catalogue rather than a second hand-kept list.
+### Computed cluster outputs
 
-Every entry has been through it. Four of the ten install a command that is not their pacman package
-name — which is exactly what makes the trap survive review, because the other six agree:
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixdb.slots` | attribute set: name to unsigned integer | computed, read-only | Every enabled declaration that claims a slot. |
+| `nixdb.operatorCharts` | attribute set: name to `{ repo, name }` | computed, read-only | Upstream Helm chart coordinates for declared operators; never a version. |
+| `nixdb.renderedByGrammar` | list of strings | computed (nixk3s factory) | Workloads the app grammar renders. |
+| `nixdb.renderedDirectly` | list of strings | computed (nixk3s factory) | Workloads delivered as opaque manifests or references. |
+| `nixdb.notRendered` | list of strings | computed (nixk3s factory) | Enabled workloads delivered by something outside this render. |
+| `nixdb.clusterSlots` | attribute set: name to unsigned integer | computed (nixk3s factory) | Slot report published to the band model. |
 
-| Entry | group | pacman | nixpkgs | command |
-|---|---|---|---|---|
-| `psql` | wire | `postgresql-libs` (`extra`) | `postgresql` | `psql` |
-| `pgcli` | wire | `pgcli` (`extra`, `any`) | `pgcli` | `pgcli` |
-| `mariadb` | wire | `mariadb-clients` (`extra`) | `mariadb.client` | `mariadb` (and `mysql`) |
-| `mongosh` | wire | `mongosh-bin` (**AUR**) | `mongosh` | `mongosh` |
-| `usql` | universal | `usql` (**AUR**) | `usql` | `usql` |
-| `rainfrog` | universal | `rainfrog` (`extra`) | `rainfrog` | `rainfrog` |
-| `sqlite` | file | `sqlite` (`core`) | `sqlite-interactive` | `sqlite3` |
-| `sqlcipher` | file | `sqlcipher` (`extra`) | `sqlcipher` | `sqlcipher` |
-| `bbolt` | file | `bbolt` (**AUR**) | *none exists* | `bbolt` |
-| `boltbrowser` | file | `boltbrowser` (**AUR**) | `boltbrowser` | `boltbrowser` |
+## Catalogues
 
-`bbolt`'s `nixpkgs = null` is a verified fact rather than an unfinished row: no attribute of that
-name exists in the pinned revision under any spelling. It is filtered out of `nixosPackages`,
-published by name in `nixdb.clients.unavailableOnNixos`, and the NixOS backend warns and skips —
-which is better than a consumer discovering that a selection silently installed nothing.
+### Cluster catalogue (`lib/engines.nix`)
 
-Three findings were expensive enough to write up:
+Catalogue entries carry no version, image tag, address, namespace or credential value. Images are
+repository names only.
 
-- **`psql` is in `postgresql-libs`, not `postgresql`.** The package named for the project is the
-  *server* and contains no `psql` at all — so the obvious name installs a database server, a system
-  user and a service, and still leaves the wanted command missing. nixpkgs makes no such split
-  (`pkgs.postgresql` carries both halves), and `pkgs.libpq` — the obvious client-only guess — has no
-  `bin/` directory whatsoever.
-  [`studies/psql-is-in-postgresql-libs-not-postgresql.md`](studies/psql-is-in-postgresql-libs-not-postgresql.md)
-- **`mariadb-client` and `mysql-client` both exist in nixpkgs and both throw** (renamed and
-  replaced, respectively, to `mariadb.client`); `pkgs.mariadb` is the server. An existence check
-  passes on all three, and the failure lands at build time.
-  [`studies/mariadb-client-and-mysql-client-both-throw.md`](studies/mariadb-client-and-mysql-client-both-throw.md)
-- **The SQLite entry is the shell, and `pkgs.sqlite` is the wrong build of it.** That attribute
-  really does install `bin/sqlite3` — so every mechanical check passes on it — but it is built
-  `--disable-readline`, leaving a prompt with no history and no arrow keys, where Arch's own package
-  links readline unconditionally. `sqlite-interactive` is the entry. The one finding nothing
-  automated here could have caught, which is why the check pins it by name.
-  [`studies/the-sqlite-entry-is-the-shell-not-the-library.md`](studies/the-sqlite-entry-is-the-shell-not-the-library.md)
+| Group | Entry | Key facts |
+|---|---|---|
+| operator | `cnpg` | CloudNativePG; manages `postgres`; chart coordinates published without a version; not idleable. |
+| engine | `postgres` | Managed by `cnpg`; wire protocol `postgres`; port 5432; no state directories of its own. |
+| engine | `mariadb` | Self-managed; wire `mysql`; port 3306; state `/var/lib/mysql`; `MARIADB_ROOT_HOST="%"`; root credential in `MARIADB_ROOT_PASSWORD`; TCP readiness probe. |
+| engine | `mongo` | Self-managed; wire `mongodb`; port 27017; state `/data/db`; `--bind_ip_all`; no root-credential variable; TCP readiness probe. |
+| engine | `arcadedb` | Self-managed; wire `postgres` (a plugin); ports 2480/http, 5432/postgres, 2424/binary; state `data`, `config`, `backup`; root credential in `ROOT_PW`; readiness probe on the `http` port. |
+| tooling | `whodb` | Database browser and SQL workspace; port 8080; state `/data`; idleable; no liveness probe. |
+| tooling | `chartdb` | Schema visualiser; port 80; no state directories; idleable; HTTP liveness probe on `/`. |
 
-`pacman -S` resolves a transaction **atomically**, so one AUR name in a pacman list fails the whole
-thing with `target not found` and takes every unrelated package in the same converge down with it.
-That `archPackages` and `aurPackages` never intersect is the load-bearing invariant of the client
-plane — four of the ten entries are AUR-only, and all four were checked against a live CachyOS
-host's own repositories as well as upstream Arch, so no `archRepoOn` lift applies to any of them.
+Managed engines (`postgres`) are declared as custom resources in `manifests`; self-managed engines
+and tooling are rendered in full by the app grammar.
 
-## Public mechanism, private layout
+### Client catalogue (`lib/clients.nix`)
 
-**No address, no slot number, no namespace value, no node path and no hostname appears anywhere in
-this repository.** Every one of those is a fleet fact and is a parameter the consumer supplies —
-exactly the way `namespace` already works. `nixdb.clusterPlatform.namespace` has *no default* and
-evaluation fails naming it the moment any workload is declared: what a cluster calls its database
-namespace is a value, and a default would be this repository deciding it.
+| Group | Entry | pacman | AUR | nixpkgs | Command | Group field |
+|---|---|---|---|---|---|---|
+| wire | `psql` | `postgresql-libs` | no | `postgresql` | `psql` | speaks `postgres`; also installs server binaries on NixOS |
+| wire | `pgcli` | `pgcli` | no | `pgcli` | `pgcli` | speaks `postgres` |
+| wire | `mariadb` | `mariadb-clients` | no | `mariadb.client` | `mariadb` (and `mysql`) | speaks `mysql` |
+| wire | `mongosh` | `mongosh-bin` | yes | `mongosh` | `mongosh` | speaks `mongodb` |
+| universal | `usql` | `usql` | yes | `usql` | `usql` | speaks no single protocol |
+| universal | `rainfrog` | `rainfrog` | no | `rainfrog` | `rainfrog` | speaks no single protocol |
+| file | `sqlite` | `sqlite` | no | `sqlite-interactive` | `sqlite3` | format `sqlite` |
+| file | `sqlcipher` | `sqlcipher` | no | `sqlcipher` | `sqlcipher` | format `sqlcipher` |
+| file | `bbolt` | `bbolt` | yes | `null` | `bbolt` | format `boltdb` |
+| file | `boltbrowser` | `boltbrowser` | yes | `boltbrowser` | `boltbrowser` | format `boltdb` |
 
-What is public is the mechanism: the catalogue, the knowledge in it, the render, and the guards.
+`bbolt` has no nixpkgs derivation: it is absent from `nixdb.clients.nixosPackages`, listed in
+`nixdb.clients.unavailableOnNixos`, and the NixOS backend warns and skips it.
 
-## Repository layout
+## Checks and tests
 
-| Path | Purpose |
-|---|---|
-| `flake.nix` | `nixidyModules` (cluster), `nixosModules`/`systemManagerModules` (clients), `lib.*`, `checks`. |
-| `lib/engines.nix` | The cluster catalogue: operators, engines, tooling — and the knowledge that makes each run. |
-| `lib/clients.nix` | The client catalogue: ten packages in four groups, each named on both platforms, plus the verification contract every one of them met. |
-| `modules/cluster.nix` | The cluster surface: configures nixk3s's shared consumer factory with the operator/instance/tool roots and nixdb's domain adapters and interlocks. |
-| `modules/clients.nix` | Client policy and the published `archPackages`/`aurPackages`/`nixosPackages`/`unavailableOnNixos`/`binaries`. Also *is* the Arch backend — there is nothing platform-specific left for a second file to hold. |
-| `modules/nixos.nix` | The NixOS backend: force-evaluates every attribute and installs it; warns separately for a stale mapping and for a package nixpkgs simply does not have. |
-| `checks/` | Three checks that really evaluate — see below. |
-| `examples/all/values.nix` | Placeholder values that make the render check real. Nothing in it is a real fleet fact. |
-| `experiments/verify-package-names.sh` | The verification contract, runnable: every client name against upstream Arch, the AUR, a forced nixpkgs attribute, and `bin/`. |
-| `studies/` | Written-up findings that changed a decision here. |
+`nix flake check` runs three checks, all only for `x86_64-linux` (the cluster-render check builds a
+real nixidy environment, whose YAML import is import-from-derivation, so a foreign system cannot be
+evaluated on an ordinary runner).
 
-## Checks
+- **`clients-eval`** (`checks/clients-eval.nix`) evaluates `modules/clients.nix` through
+  `lib.evalModules` and asserts that an empty selection resolves to empty lists on every published
+  plane and that a full selection resolves to all ten entries exactly once. It checks that
+  `archPackages` and `aurPackages` never intersect and together cover every entry; that the four AUR
+  names are on the AUR list; that `bbolt` is absent from `nixosPackages` and present in
+  `unavailableOnNixos`; that the non-obvious nixpkgs attributes (`mariadb.client`,
+  `sqlite-interactive`) and the non-obvious pacman name (`postgresql-libs`) are the ones published;
+  that each group carries its own field and not the other groups'; and that the cluster catalogue
+  names no client package. It also asserts that an unknown name is refused by each populated group
+  and that the empty `operator` group refuses any selection.
+- **`cluster-eval`** (`checks/cluster-eval.nix`) builds nixidy environments from the real app
+  grammar and the real cluster module. It asserts that an empty tier defines no app and raises no
+  assertion; that a complete control tier renders; that the tier's contribution to the render is
+  exactly its declared workloads; that probes, probe budgets, idling, adoption, credentials and
+  slots reach the grammar correctly; and that a tier with an origin reserves the slots of workloads
+  the grammar does not render. It then requires each malformed declaration to be refused: a managed
+  instance with no operator or no resource, a self-managed engine or tool carrying verbatim objects,
+  an operator ordered above its instances, an unbacked or unknown state directory, state with
+  neither or both backings, credentials on an engine that reads none, two workloads on one slot, two
+  workloads anchoring one namespace, a directly rendered workload anchoring a namespace, an operator
+  with nothing delivering it, an engine or operator idled to zero, a probe budget for software with
+  no such probe, and factory-only terms (`resources`, `emptyDir`, credential maps). Two refusals
+  have their message text asserted by content.
+- **`cluster-render`** (`checks/cluster-render.nix`) runs `yq-go` over the manifests produced from
+  `examples/all/values.nix` and asserts them field by field: image repository plus declared version;
+  container and Service ports; mount paths from the catalogue and backings from the declaration;
+  `Recreate` strategy and one replica for stateful workloads; the root credential as a
+  `secretKeyRef` with no rendered Secret; catalogue probe timing; the three ports and three
+  directories of `arcadedb`; two Postgres rungs as two `Cluster` objects with no Deployment or
+  Service; server-side apply and diff on directly rendered Applications and on adopting workloads
+  only; namespace anchors with `Prune=false`; exposure and idling labels; no replica count for an
+  idled workload; no pinned IP, external IP or node port on any Service; and the two countable
+  render reports.
 
-`nix flake check` runs three, and none of them is syntax-only.
+The checks are invoked by `nix flake check`. CI selects them through `.ci/ccid.toml`: the `verify`
+job runs the `native` and `list` selections, and the manually dispatched `heavy` job runs
+`all-systems`. `.ci/run-cached.sh` executes the selected checks through the shared ccid runner.
 
-**`clients-eval`** evaluates `modules/clients.nix` through `lib.evalModules` and asserts what it
-resolves in both directions: an empty selection produces empty lists on *every* plane a backend
-reads, and selecting the whole catalogue resolves every entry exactly once. Then the invariants that
-actually cost something if they break — that `archPackages` and `aurPackages` never intersect and
-together account for every entry; that the four AUR names are on the AUR plane and on no pacman
-list; that the entry with no nixpkgs derivation is absent from `nixosPackages` and named in
-`unavailableOnNixos`; that the three attributes which are *not* the obvious spelling are the ones
-published, by name, and the obvious ones are not; that each group carries its own defining field and
-none of the others'; and that the cluster catalogue names no client package anywhere, in any group.
-That last is the property that would otherwise break the engines here every time a package moved
-between repositories, which is why engines record a *protocol* and clients point back at it, never
-the other way round.
+`experiments/verify-package-names.sh [--surface]` is a separate, manually run network check. It
+reads names out of `lib/clients.nix` and checks each against archlinux.org's package search API, the
+AUR RPC, and a forced nixpkgs attribute; `--surface` additionally realizes each nixpkgs attribute
+and lists its `bin/`. It is not part of `nix flake check`.
 
-**`cluster-eval`** renders the cluster module through the real grammar and the real renderer, in
-both directions: an empty tier defines no app at all, a declared tier's whole contribution is
-exactly the workloads it declares, the engine's own knowledge reaches the grammar, a credential is a
-reference, the two rungs of a ladder are two independent objects, the catalogue alone decides
-whether a liveness probe exists, and a declared budget moves the timing and nothing else. Then
-declarations that must each be **refused** — a managed instance with no operator, a
-managed instance with no resource, a self-managed engine passing verbatim objects, an operator
-ordered above its instances, an engine with an unbacked directory, storage with neither or both
-backings, a credential on an engine that reads none, two workloads on one slot, two workloads
-creating one namespace, a namespace anchored by a workload rendered below the grammar, a tool
-passing verbatim objects, an operator nothing delivers, an engine idled to zero, an operator idled
-to zero, a liveness budget for software with no liveness probe, a probe budget on a workload with no
-probes, plus attempts to write factory-only resource, backing and credential terms — against a
-control that must render. Central collision and delivery guards are additionally checked to occur
-exactly once rather than once in the factory and once in a retired local copy. Two domain refusals
-have their *message* asserted by content, because `tryEval` can only say *that* something was
-refused.
+## Family integration
 
-**`cluster-render`** parses the manifests the tier actually produced and asserts them field by
-field, because a module that type-checks can still render an engine whose Service targets a port
-nothing listens on, or whose data directory is mounted somewhere the engine does not write. Among
-others: the mount path is the *catalogue's* and the backing is the *declaration's*; state forces
-`Recreate`, never a rolling update, because a database is a single writer; the root credential is a
-`secretKeyRef` and no Secret object is ever rendered; the multi-model engine's three ports and three
-directories all land; both rungs of the ladder render exactly one object each and *no* Deployment or
-Service; server-side apply and diff are on the two directly-rendered kinds and on neither ordinary
-engine; every created Namespace carries the annotation that stops it being cascade-deleted; the
-idled tool carries its class and its wake front as labels and renders *no* replica count while the
-always-on one beside it does; and no Service carries a pinned address, an external IP or a node
-port.
+The flake inputs are:
 
-## Status
+- `nixpkgs`
+- `nixidy` (the renderer used by the checks)
+- `nixk3s` (the app grammar and the `mkConsumerModule` factory the cluster module is built from)
 
-**Pre-alpha.** The cluster catalogue's knowledge is extracted from a production tier that runs all
-of it — an operator, a two-rung Postgres ladder, three self-managed engines and a browser — but this
-repository has not yet replaced that tier's own declarations.
-
-The **client plane is complete**: ten packages in four groups, every name verified against upstream
-Arch, the AUR and a forced nixpkgs attribute, resolved by a policy module and installed by two real
-backends. It is the half of this repository that is ready to be consumed as it stands.
-
-## Related projects
-
-Part of the same independently-usable module family:
-[nixk3s](https://github.com/corbet-nix/nixk3s-corbet-ch) (the app grammar this consumes, and the
-band model its slots answer to),
-[nixapps](https://github.com/corbet-nix/nixapps-corbet-ch) (the ordinary applications that sit at
-the other end of the dependency graph and consume these engines), and
-[nixsh](https://github.com/corbet-nix/nixsh-corbet-ch) (the universal terminal-tool shelf, which
-catalogues the engine-agnostic database tools this repository does not duplicate).
-
+No sibling `nix*` repository lists `nixdb` as a flake input. A consumer composes it directly: a
+nixidy environment imports `nixidyModules.default` beside nixk3s's grammar, and a NixOS or
+system-manager host imports the corresponding host module. `modules/clients.nix` only publishes the
+Arch package lists; it does not depend on a `nixarch` input.
 
 ## Licence
 
