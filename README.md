@@ -27,6 +27,8 @@ and a policy module that publishes pacman, AUR and nixpkgs name lists for a host
   also the Arch backend.
 - `modules/nixos.nix` — the NixOS backend: force-evaluates and installs the selected nixpkgs
   attributes, and warns for stale mappings and unavailable packages.
+- `pkgs/pgace/` — the pgEdge ACE (table-diff and table-repair for Spock clusters) release binary
+  and the image that carries it into a job pod.
 
 ## Flake outputs
 
@@ -39,10 +41,9 @@ and a policy module that publishes pacman, AUR and nixpkgs name lists for a host
 | `lib.cluster` | Alias of `nixidyModules.nixdb`. |
 | `lib.engines` | The evaluated `lib/engines.nix` catalogue. |
 | `lib.clients` | The evaluated `lib/clients.nix` catalogue. |
+| `packages.x86_64-linux.pgace`, `packages.x86_64-linux.pgace-image` | `pkgs/pgace/`: the pgEdge ACE release binary (pinned by hash and checked against the official image's binary), and the OCI image that carries it into the pod of an ACE job. |
 | `checks.clients-eval`, `checks.cluster-eval`, `checks.cluster-render` | The three checks described below, on `x86_64-linux`. |
 | `formatter` | `nixfmt-rfc-style`. |
-
-There are no `packages` outputs.
 
 ## Usage
 

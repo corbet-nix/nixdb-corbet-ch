@@ -79,6 +79,20 @@
       lib.engines = import ./lib/engines.nix { };
       lib.clients = import ./lib/clients.nix { };
 
+      # The pgEdge ACE release binary, and the OCI image that carries it into the pod of an ACE
+      # job (pkgs/pgace/image.nix). ACE is released for x86_64 Linux only, as is this flake.
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
+          pgace = pkgs.callPackage ./pkgs/pgace { };
+        in
+        {
+          inherit pgace;
+          pgace-image = pkgs.callPackage ./pkgs/pgace/image.nix { inherit pgace; };
+        }
+      );
+
       # `nix flake check` evaluates none of the module outputs on its own, so a green check on this
       # repository without these three files would cover nothing but flake syntax.
       checks = forAllSystems (
