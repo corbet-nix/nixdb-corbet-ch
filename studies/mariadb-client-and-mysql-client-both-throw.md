@@ -22,7 +22,7 @@ package the operator never wrote down.
 
 ## Evidence
 
-Forced against the pinned revision, 2026-08-07:
+Forced against the pinned revision:
 
 ```
 $ nix eval --raw nixpkgs#mariadb-client.name

@@ -29,7 +29,7 @@ prevent.
 
 ## Evidence
 
-nixpkgs, 2026-08-08, pinned revision. The flag comes from the derivation itself
+nixpkgs, pinned revision. The flag comes from the derivation itself
 (`pkgs/development/libraries/sqlite`), whose `interactive ? false` argument decides between
 `--disable-readline` and a build with readline and ncurses in `buildInputs`;
 `sqlite-interactive` is that same derivation applied with `interactive = true`.

@@ -33,12 +33,12 @@
 #     database operator is the same kind of thing, infrastructure rather than an app, and it has no
 #     home there by that repo's own contract.
 #
-#   - schema DIAGRAMMING was once excluded here, on the reasoning that a diagramming tool reads a
-#     schema once and draws it -- a design surface for whoever writes the schema rather than an
-#     operational surface for whoever runs the engine. That paragraph was written on 2026-08-07 and
-#     the assignment went the other way the next day: a schema visualiser is database TOOLING, it
-#     pairs with the browser below rather than with the platform cockpit it had been filed under,
-#     and it moved bands to sit with this tier. `chartdb` is therefore in `tooling`, not excluded.
+#   - schema DIAGRAMMING is not excluded from this tier. An earlier version of this note excluded
+#     it, on the reasoning that a diagramming tool reads a schema once and draws it -- a design
+#     surface for whoever writes the schema rather than an operational surface for whoever runs the
+#     engine. That was the wrong filing: a schema visualiser is database TOOLING, it pairs with the
+#     browser below rather than with a platform cockpit, and it belongs with this tier. `chartdb`
+#     is therefore in `tooling`, not excluded.
 #
 #     What the old paragraph got right is still true and is why it is `tooling` and not an engine:
 #     nothing in the tier depends on it, and it depends on the tier only in the way a screenshot

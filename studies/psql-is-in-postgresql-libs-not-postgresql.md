@@ -26,7 +26,7 @@ does mean it.
 ## Evidence
 
 Package file lists, read from upstream Arch's own API rather than from a local mirror
-(`https://archlinux.org/packages/extra/x86_64/<pkg>/files/json/`), 2026-08-07:
+(`https://archlinux.org/packages/extra/x86_64/<pkg>/files/json/`):
 
 | Package | Version | Executables in `usr/bin/` |
 |---|---|---|
