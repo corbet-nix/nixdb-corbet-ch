@@ -147,7 +147,8 @@ let
     };
     # The idled tool. Present in the CONTROL rather than only in the failing cases, because both
     # halves of the new split need one: a workload the catalogue says may be woken, actually being
-    # woken, with one probe budget overridden and everything else about its probes untouched.
+    # woken, with every probe-budget field overridden on both probes and everything else about its
+    # probes untouched.
     nixdb.tools.schema = {
       tool = "chartdb";
       version = "0.0.0";
@@ -156,7 +157,20 @@ let
       slot = 41;
       scaling = "scale-to-zero";
       wake = "keda";
-      probeBudget.readiness.failureThreshold = 36;
+      probeBudget = {
+        readiness = {
+          initialDelaySeconds = 4;
+          periodSeconds = 7;
+          timeoutSeconds = 3;
+          failureThreshold = 36;
+        };
+        liveness = {
+          initialDelaySeconds = 5;
+          periodSeconds = 20;
+          timeoutSeconds = 2;
+          failureThreshold = 9;
+        };
+      };
     };
   };
 
@@ -506,24 +520,35 @@ let
     # WHETHER there is a liveness probe is the catalogue's answer and nobody else's. Said in both
     # directions in one expression, because the failure mode of getting this wrong is silent: a
     # synthesized liveness probe on an engine that answers nothing during recovery is a restart
-    # loop that looks like the engine's fault.
+    # loop that looks like the engine's fault. The catalogue decides existence and shape; the
+    # declaration only chooses the timing, so schema's liveness period is the declared 20 rather
+    # than the catalogue's 15, while its question (path and port) stays the catalogue's.
     "the catalogue decides whether a liveness probe exists at all, and what it asks" =
       goodCfg.nixk3s.apps.schema.probes.liveness.path == "/"
       && goodCfg.nixk3s.apps.schema.probes.liveness.port == "http"
-      && goodCfg.nixk3s.apps.schema.probes.liveness.periodSeconds == 15
+      && goodCfg.nixk3s.apps.schema.probes.liveness.periodSeconds == 20
       && goodCfg.nixk3s.apps.browser.probes.liveness == null
       && goodCfg.nixk3s.apps.sql.probes.liveness == null;
 
     # The other half of the same split: a budget reaches the TIMING and can never become a
-    # different question. One number was overridden; the rest of the probe is still the catalogue's.
+    # different question. Every timing field was overridden on both probes of the idled tool;
+    # the rest of each probe is still the catalogue's. The neighbour nobody tuned is untouched.
     "a declared budget overrides the timing it names, and nothing else about the probe" =
       goodCfg.nixk3s.apps.schema.probes.readiness.failureThreshold == 36
-      && goodCfg.nixk3s.apps.schema.probes.readiness.periodSeconds == 5
-      && goodCfg.nixk3s.apps.schema.probes.readiness.timeoutSeconds == 1
+      && goodCfg.nixk3s.apps.schema.probes.readiness.periodSeconds == 7
+      && goodCfg.nixk3s.apps.schema.probes.readiness.timeoutSeconds == 3
+      && goodCfg.nixk3s.apps.schema.probes.readiness.initialDelaySeconds == 4
       && goodCfg.nixk3s.apps.schema.probes.readiness.path == "/"
       && goodCfg.nixk3s.apps.schema.probes.readiness.port == "http"
+      && goodCfg.nixk3s.apps.schema.probes.liveness.failureThreshold == 9
+      && goodCfg.nixk3s.apps.schema.probes.liveness.periodSeconds == 20
+      && goodCfg.nixk3s.apps.schema.probes.liveness.timeoutSeconds == 2
+      && goodCfg.nixk3s.apps.schema.probes.liveness.initialDelaySeconds == 5
+      && goodCfg.nixk3s.apps.schema.probes.liveness.path == "/"
+      && goodCfg.nixk3s.apps.schema.probes.liveness.port == "http"
       # and a probe nobody tuned is untouched
-      && goodCfg.nixk3s.apps.browser.probes.readiness.failureThreshold == 30;
+      && goodCfg.nixk3s.apps.browser.probes.readiness.failureThreshold == 30
+      && goodCfg.nixk3s.apps.browser.probes.readiness.initialDelaySeconds == 0;
 
     # The catalogue says WHETHER a workload may be idled; the declaration says whether it is, and
     # by what. Both reach the grammar, and the engine beside them is left where it has to be.

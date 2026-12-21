@@ -304,7 +304,9 @@ evaluated on an ordinary runner).
   grammar and the real cluster module. It asserts that an empty tier defines no app and raises no
   assertion; that a complete control tier renders; that the tier's contribution to the render is
   exactly its declared workloads; that probes, probe budgets, idling, adoption, credentials and
-  slots reach the grammar correctly; and that a tier with an origin reserves the slots of workloads
+  slots reach the grammar correctly -- all four budget fields are overridden on both probes of the
+  idled tool and asserted at the grammar, with the neighbour's catalogue budget asserted untouched;
+  and that a tier with an origin reserves the slots of workloads
   the grammar does not render. It then requires each malformed declaration to be refused: a managed
   instance with no operator or no resource, a self-managed engine or tool carrying verbatim objects,
   an operator ordered above its instances, an unbacked or unknown state directory, state with
