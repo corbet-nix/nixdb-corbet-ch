@@ -312,7 +312,11 @@ evaluated on an ordinary runner).
   workloads anchoring one namespace, a directly rendered workload anchoring a namespace, an operator
   with nothing delivering it, an engine or operator idled to zero, a probe budget for software with
   no such probe, and factory-only terms (`resources`, `emptyDir`, credential maps). Two refusals
-  have their message text asserted by content.
+  have their message text asserted by content. It also asserts the four `nixidy.warnings`
+  producers in both directions -- an operator that delivers nothing here, and direct-render
+  exposure, wake front and slot-without-origin -- firing on the tier that should raise each
+  and absent on the empty tier and on grammar-rendered tools, while every warned tier still
+  renders.
 - **`cluster-render`** (`checks/cluster-render.nix`) runs `yq-go` over the manifests produced from
   `examples/all/values.nix` and asserts them field by field: image repository plus declared version;
   container and Service ports; mount paths from the catalogue and backings from the declaration;

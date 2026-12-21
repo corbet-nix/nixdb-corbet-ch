@@ -50,6 +50,24 @@ let
   failures =
     values: map (a: a.message) (lib.filter (a: !a.assertion) (mkEnv values).config.nixidy.assertions);
 
+  # The warnings themselves, as the renderer receives them: `{ when, message }` records.
+  # A producer that stops reaching `nixidy.warnings`, or whose condition flips, is invisible
+  # to the assertion checks above -- so each warning below is required to fire (when == true,
+  # message carries its naming infix) on the tier that should raise it, and to be absent
+  # (no active warning carrying the infix) on the control tier that should not.
+  warningsWith =
+    infix: values:
+    lib.any (w: w.when && lib.hasInfix infix w.message) (mkEnv values).config.nixidy.warnings;
+
+  # A warning that NAMES a workload: some single active record carries both the backticked
+  # declaration name and the condition keyword. Same-record conjunction (rather than two
+  # separate `any` calls) guards against a producer firing for a different workload.
+  warningNames =
+    name: infix: values:
+    lib.any (
+      w: w.when && lib.hasInfix "`${name}`" w.message && lib.hasInfix infix w.message
+    ) (mkEnv values).config.nixidy.warnings;
+
   # Cross-root invariants now belong to the shared factory. One bad declaration must therefore
   # produce one factory diagnostic, not the same sentence once from the factory and once from the
   # retired translator.
@@ -310,6 +328,48 @@ let
     };
   };
 
+  ## ---------------------------------------------------------------------
+  ## The warning direction: fires where it should, silent where it must
+  ## ---------------------------------------------------------------------
+
+  # Each case is `goodTier` (or the externally delivered tier) with exactly one thing
+  # changed, like `mustFail` -- but these must still RENDER. A warning that became a
+  # refusal would be a behaviour change, and the render assertion below is what shows it.
+  warnCases = {
+    # An operator declared with empty `manifests`, delivered by something else: correct,
+    # and still buys the interlocks -- which is exactly what the warning says. If the
+    # producer stopped reaching `nixidy.warnings`, nothing would say the declaration
+    # delivers nothing in this render.
+    operator-delivers-nothing = emptyManifestsDelivered;
+
+    # Exposure is a grammar term; on a directly rendered operator it reaches no object.
+    direct-exposure-reaches-no-object = lib.recursiveUpdate goodTier {
+      nixdb.operators.op.exposure = "nb";
+    };
+
+    # A managed instance is rendered below the grammar, so its wake front reaches no
+    # object either. The tier still evaluates: instances accept `wake` in the shared
+    # options, and only the warning fires.
+    direct-wake-reaches-no-object = lib.recursiveUpdate goodTier {
+      nixdb.instances.pg-newer.wake = "keda";
+    };
+
+    # A grammar-rendered tool carries its wake and exposure to objects, so the direct
+    # warnings must not leak onto it. The tool is idled to zero because a grammar app
+    # with a wake front but no idling is refused -- unlike the direct cases above, this
+    # tier must render to prove silence rather than refusal; `schema` in `goodTier`
+    # already holds that shape.
+    grammar-tool-wake-and-exposure = lib.recursiveUpdate goodTier {
+      nixdb.tools.browser.scaling = "scale-to-zero";
+      nixdb.tools.browser.wake = "keda";
+      nixdb.tools.browser.exposure = "nb";
+    };
+  };
+
+  wronglyWarned = lib.attrNames (
+    lib.filterAttrs (_: v: v) (lib.mapAttrs (_: values: !renders values) warnCases)
+  );
+
   wronglyRendered = lib.attrNames (lib.filterAttrs (_: v: v) (lib.mapAttrs (_: renders) mustFail));
 
   # The ordering refusal, read as text. It has to name both workloads and both numbers, because
@@ -552,6 +612,52 @@ let
     "the factory is the single typed-app manifest authority" =
       failsExactlyOnceWith "rendered in full by the app grammar and also carries whole manifests" mustFail.self-managed-instance-passing-verbatim-objects
       && failsExactlyOnceWith "rendered in full by the app grammar and also carries whole manifests" mustFail.tool-passing-verbatim-objects;
+
+    # ── Warnings: the diagnostic that tells a consumer a declaration does nothing ──────────
+    "every warned tier still renders -- a warning that became a refusal would show here" =
+      wronglyWarned == [ ];
+
+    "an operator delivered by something else warns that it delivers nothing here" =
+      warningNames "op" "delivers nothing"
+        warnCases.operator-delivers-nothing;
+
+    "a directly rendered operator warns that its exposure reaches no object" =
+      warningNames "op" "exposure"
+        warnCases.direct-exposure-reaches-no-object;
+
+    "a directly rendered instance warns that its wake front reaches no object" =
+      warningNames "pg-newer" "wake front"
+        warnCases.direct-wake-reaches-no-object;
+
+    # The control tier itself: `base` names no origin, so every directly rendered
+    # workload that claims a slot warns that its number is checked for no range. This
+    # is EXPECTED on `goodTier` -- do not "fix" the control tier to silence it; without
+    # the warning the slot would look governed when nothing governs it.
+    "the control tier warns on slot without origin -- expected, because it names no origin" =
+      warningNames "pg-older" "origin" goodTier
+      && warningNames "op" "origin" goodTier
+      && warningsWith "origin" goodTier;
+
+    # With an origin the range warning must go quiet: the band model now governs the slot.
+    "a tier that names an origin raises no slot-origin warning" =
+      !warningsWith "origin" addressedTier && !warningNames "pg-older" "origin" addressedTier;
+
+    # The other direction, same discipline as the must-fail control: silence where the
+    # condition does not hold.
+    "an operator WITH manifests delivered in-render raises no delivers-nothing warning" =
+      !warningNames "op" "delivers nothing" goodTier && !warningsWith "delivers nothing" goodTier;
+
+    "the empty tier raises none of the four warnings" =
+      !warningsWith "delivers nothing" { }
+      && !warningsWith "exposure" { }
+      && !warningsWith "wake front" { }
+      && !warningsWith "origin" { };
+
+    # The tools root wires no `warnings`: a tool is always grammar-rendered, so neither
+    # its wake front nor its exposure may raise a direct-render warning naming it.
+    "a grammar-rendered tool raises no direct wake or exposure warning" =
+      !warningNames "browser" "wake front" warnCases.grammar-tool-wake-and-exposure
+      && !warningNames "browser" "exposure" warnCases.grammar-tool-wake-and-exposure;
   };
 
   failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) results);
@@ -568,4 +674,7 @@ else
     ${lib.optionalString (
       wronglyRendered != [ ]
     ) "Declarations that rendered but had to be refused: ${lib.concatStringsSep ", " wronglyRendered}"}
+    ${lib.optionalString (
+      wronglyWarned != [ ]
+    ) "Warned declarations that refused to render: ${lib.concatStringsSep ", " wronglyWarned}"}
   ''
