@@ -101,7 +101,7 @@ else
       all=""
       for layer in $layers; do
         all="$all
-      $(tar -tf "$tmpdir/image/$layer" 2>/dev/null | sed -e 's|^\./||' -e 's|^nix/store/[^/]*/||' -e 's|^/nix/store/[^/]*/||')"
+      $(tar -tf "$tmpdir/image/$layer" | sed 's|^\./||')"
       done
       for f in bin/ace bin/cp bin/sh; do
         if printf '%s\n' "$all" | grep -qx "$f"; then

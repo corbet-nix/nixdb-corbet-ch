@@ -337,10 +337,11 @@ evaluated on an ordinary runner).
   non-server subset installs cleanly with zero warnings; and that a stale/throwing `nixpkgs`
   attribute recovers with a warning while still installing the rest of the selection.
 - **`pgace-image`** (`checks/pgace-image.nix`) builds the `corbet/pgace` carrier image against the
-  real published `pgace` package and asserts the `imageName`/`imageTag` values at evaluation time.
-  It then unpacks the OCI archive and verifies the manifest repo tag, the non-root user and `ace`
-  entrypoint in the config, and that the layers carry `bin/ace` together with busybox `bin/cp`
-  and `bin/sh`. It also verifies the package deliverables: the executable `bin/ace` and
+  real published `pgace` package — the pinned release build, not a stub — and asserts the
+  `imageName`/`imageTag` values plus the package's `pname` and `meta.mainProgram` at evaluation
+  time. It then unpacks the OCI archive and verifies the manifest repo tag, the non-root user and
+  `ace` entrypoint in the config, and that the layers carry `bin/ace` together with busybox
+  `bin/cp` and `bin/sh`. It also verifies the package deliverables: the executable `bin/ace` and
   `LICENSE` file, at the paths the package itself installs.
 
 The checks are invoked by `nix flake check`. CI selects them through `.ci/ccid.toml`: the `verify`

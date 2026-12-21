@@ -166,7 +166,14 @@ pkgs.runCommand "nixdb-cluster-render"
     check "cold-start delay"       "12"    "$(y '.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds' $DOC_D)"
     check "probe period"           "10"    "$(y '.spec.template.spec.containers[0].readinessProbe.periodSeconds' $DOC_D)"
     check "no liveness probe was synthesized" "null" "$(y '.spec.template.spec.containers[0].livenessProbe' $DOC_D)"
-    absent "a rendered Secret object" "$manifests/example-docs/Secret-example-docs.yaml"
+    # No Secret of any name may be rendered for this workload: the catalogue names no
+    # root-secret variable, so there is nothing for a Secret to carry.
+    if find "$manifests/example-docs" -name 'Secret-*.yaml' | grep -q .; then
+      echo "  FAIL no rendered Secret object: a Secret-*.yaml exists under example-docs"
+      fail=1
+    else
+      echo "  ok   no rendered Secret object: no Secret-*.yaml under example-docs"
+    fi
 
     echo "== an engine whose wire protocol is not its own product: three ports, three directories =="
     check "http port"     "2480" "$(y '.spec.ports[] | select(.name == "http")     | .port' $MM_S)"
