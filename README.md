@@ -318,7 +318,10 @@ evaluated on an ordinary runner).
   producers in both directions -- an operator that delivers nothing here, and direct-render
   exposure, wake front and slot-without-origin -- firing on the tier that should raise each
   and absent on the empty tier and on grammar-rendered tools, while every warned tier still
-  renders.
+  renders. It also asserts catalogue integrity entry by entry -- each entry's `primaryPort` is
+  `null` exactly when it declares no ports and otherwise names one of its own, and no engine or
+  operator is idleable while both tools are -- and that a disabled tool claims no slot, renders
+  nothing and reserves nothing.
 - **`cluster-render`** (`checks/cluster-render.nix`) runs `yq-go` over the manifests produced from
   `examples/all/values.nix` and asserts them field by field: image repository plus declared version;
   container and Service ports; mount paths from the catalogue and backings from the declaration;

@@ -30,6 +30,12 @@ let
     };
   };
 
+  # The catalogue itself, read directly -- as checks/clients-eval.nix already reads both -- so its
+  # own integrity can be asserted entry by entry below, rather than trusted because the module
+  # happens to consume it without complaint today.
+  engines = import ../lib/engines.nix { };
+  allEntries = engines.operators // engines.engines // engines.tooling;
+
   mkEnv =
     values:
     nixidy.lib.mkEnv {
@@ -185,6 +191,20 @@ let
     nixdb.clusterPlatform.origin = "example-repo";
   };
   addressedCfg = (mkEnv addressedTier).config;
+
+  # The disabled half of the delivery split: the same control tier, with exactly one tool turned off.
+  # Its config must contribute nothing anywhere -- no slot, no render report entry, no app or
+  # application, and (under an origin) no reservation over the position it declares -- while every
+  # neighbour stays exactly where the control put it, including its reservation at that position.
+  disabledTier = lib.recursiveUpdate goodTier {
+    nixdb.tools.browser.enable = false;
+  };
+  disabledCfg = (mkEnv disabledTier).config;
+
+  disabledAddressedTier = lib.recursiveUpdate disabledTier {
+    nixdb.clusterPlatform.origin = "example-repo";
+  };
+  disabledAddressedCfg = (mkEnv disabledAddressedTier).config;
 
   # The other direction of the delivery interlock, and the one that keeps it from being a wall: the
   # SAME operator with empty `manifests`, but with the consumer delivering its chart itself as an
@@ -683,6 +703,54 @@ let
     "a grammar-rendered tool raises no direct wake or exposure warning" =
       !warningNames "browser" "wake front" warnCases.grammar-tool-wake-and-exposure
       && !warningNames "browser" "exposure" warnCases.grammar-tool-wake-and-exposure;
+
+    # ── Catalogue integrity and the disabled half ─────────────────────────────────────────────
+    # `primaryPort` is what every probe watches and what a client connects to, so a typo there
+    # renders a probe against a port name no container port carries -- the silent-outage class
+    # these checks exist to catch. Null exactly when no ports are declared (the operator), and
+    # otherwise naming one of the entry's own ports. Fields are read defensively (`or { }` /
+    # `or null`) so a missing field fails this assertion rather than throwing an opaque
+    # missing-attribute error ahead of it.
+    "every catalogue entry's primaryPort is null exactly when it declares no ports, and otherwise names one of its own ports" =
+      lib.all (
+        entry:
+        let
+          ports = entry.ports or { };
+          primaryPort = entry.primaryPort or null;
+        in
+        (ports == { } && primaryPort == null) || (primaryPort != null && ports ? ${primaryPort})
+      ) (lib.attrValues allEntries);
+
+    # `idleable` is the protocol's answer, not a policy -- see the catalogue's own note. Asserted
+    # over the catalogue itself, so a future edit flipping an engine to true would legalise idling
+    # a wire-protocol database in silence if it were not watched.
+    "idleable is the protocol's answer, not a policy: no engine or operator may idle, both tools may" =
+      lib.all (entry: (entry.idleable or null) == false) (
+        lib.attrValues (engines.engines // engines.operators)
+      )
+      && lib.all (entry: (entry.idleable or null) == true) (lib.attrValues engines.tooling);
+
+    # The positive direction of `enable = false`, which the abortive operator case above covers
+    # only obliquely: disabling a tool must leave no trace of it anywhere a consumer reads. A
+    # phantom slot or app here would read as a live address in the band model, and aggregate
+    # absence checks on the whole tier would not see one stray entry.
+    "a disabled workload claims no slot, renders nothing, reserves nothing and charts nothing" =
+      !(disabledCfg.nixdb.slots ? browser)
+      && !(disabledCfg.nixdb.clusterSlots ? browser)
+      && !(lib.elem "browser" disabledCfg.nixdb.renderedByGrammar)
+      && !(lib.elem "browser" disabledCfg.nixdb.renderedDirectly)
+      && !(lib.elem "browser" disabledCfg.nixdb.notRendered)
+      && !(disabledCfg.nixk3s.apps ? browser)
+      && !(disabledCfg.applications ? browser)
+      # The remaining apps are exactly the control's, minus the disabled one: neighbours and their
+      # filled-in catalogue knowledge are untouched, no phantom app is left behind.
+      && disabledCfg.nixk3s.apps == lib.removeAttrs goodCfg.nixk3s.apps [ "browser" ]
+      # Under an origin it also reserves nothing, and every goodTier reservation is unchanged --
+      # the neighbours keep their positions, and the disabled one's declared slot (40) is left
+      # unreserved rather than claimed on its behalf.
+      && !(disabledAddressedCfg.nixk3s.addressing.reservations ? browser)
+      &&
+        disabledAddressedCfg.nixk3s.addressing.reservations == addressedCfg.nixk3s.addressing.reservations;
   };
 
   failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) results);
