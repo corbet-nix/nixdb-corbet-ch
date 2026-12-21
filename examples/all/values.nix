@@ -162,19 +162,26 @@
       version = "8.0";
       slot = 42;
       state.data.hostPath = "/example/state/docs";
+      # The catalogue's `--bind_ip_all` comes first; this declaration arg is appended after it.
+      # The pair is asserted in that order in the render check.
+      args = [ "--example-declaration-arg" ];
     };
 
     # The same engine as `example-docs`, differing only in backing, so the render diff isolates
     # the backing axis: this one is backed by a claim rather than a node path, and every other
     # declaration in this file is node-path state. A claim names an existing
-    # PersistentVolumeClaim and creates none. No directory in this tier is mounted read-only:
-    # no catalogued directory is read-only in practice, so the tier declares none, and the flag
-    # remains covered by the module's eval-time state translation.
+    # PersistentVolumeClaim and creates none. This tier's claim-backed mongo mounts its data
+    # read-only as the one worked example of the flag, and writable-versus-read-only is asserted
+    # reciprocally against `example-docs`. Whether a given engine should mount read-only is the
+    # consumer's deployment choice, not this repository's catalogue claim.
     example-claim = {
       engine = "mongo";
       version = "8.0";
       slot = 43;
-      state.data.claim = "example-docs-data";
+      state.data = {
+        claim = "example-docs-data";
+        readOnly = true;
+      };
     };
 
     # Three ports, three separate state directories, and a wire protocol that is not its own

@@ -167,7 +167,11 @@ pkgs.runCommand "nixdb-cluster-render"
     check "no root password env" "" \
       "$(y '.spec.template.spec.containers[0].env[] | select(.name == "MONGO_INITDB_ROOT_PASSWORD") | .name' $DOC_D)"
     check "binds all interfaces" "--bind_ip_all" \
-      "$(y '.spec.template.spec.containers[0].args[] | select(. == "--bind_ip_all")' $DOC_D)"
+      "$(y '.spec.template.spec.containers[0].args[0]' $DOC_D)"
+    check "declaration arg appended after the catalogue's" "--example-declaration-arg" \
+      "$(y '.spec.template.spec.containers[0].args[1]' $DOC_D)"
+    check "mount is writable (no readOnly)" "null" \
+      "$(y '.spec.template.spec.containers[0].volumeMounts[0].readOnly' $DOC_D)"
     check "probe is a TCP connect" "27017" "$(y '.spec.template.spec.containers[0].readinessProbe.tcpSocket.port' $DOC_D)"
     check "cold-start delay"       "12"    "$(y '.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds' $DOC_D)"
     check "probe period"           "10"    "$(y '.spec.template.spec.containers[0].readinessProbe.periodSeconds' $DOC_D)"
@@ -206,6 +210,8 @@ pkgs.runCommand "nixdb-cluster-render"
       "$(y '.spec.template.spec.containers[0].env[] | select(.name == "MONGO_INITDB_ROOT_USERNAME") | .name' $CLM_D)"
     check "no root password env" "" \
       "$(y '.spec.template.spec.containers[0].env[] | select(.name == "MONGO_INITDB_ROOT_PASSWORD") | .name' $CLM_D)"
+    check "mount is read-only" "true" \
+      "$(y '.spec.template.spec.containers[0].volumeMounts[0].readOnly' $CLM_D)"
     check "binds all interfaces" "--bind_ip_all" \
       "$(y '.spec.template.spec.containers[0].args[] | select(. == "--bind_ip_all")' $CLM_D)"
     check "probe is a TCP connect" "27017" "$(y '.spec.template.spec.containers[0].readinessProbe.tcpSocket.port' $CLM_D)"

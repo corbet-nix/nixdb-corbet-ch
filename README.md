@@ -327,7 +327,9 @@ evaluated on an ordinary runner).
   including `mongo` with no root-secret env var rendered and its catalogue `--bind_ip_all` arg
   reaching the container, and a second, claim-backed `mongo` instance (`example-claim`) asserting
   `persistentVolumeClaim.claimName` with no `hostPath` fallback (and, reciprocally, no claim on the
-  node-path-backed `example-docs` volume); the three ports and three directories of `arcadedb`, including its `ROOT_PW` credential as a
+  node-path-backed `example-docs` volume), with the claim-backed instance's mount asserted
+  `readOnly` (and its node-path sibling asserted writable) and the node-path instance's declaration
+  arg asserted appended after the catalogue's `--bind_ip_all`; the three ports and three directories of `arcadedb`, including its `ROOT_PW` credential as a
   `secretKeyRef` and its `JAVA_OPTS` plain env (carrying the `$(ROOT_PW)` reference) reaching the
   container; `whodb`'s catalogue port 8080 on container and Service; `chartdb`'s Service, container
   port and image; two Postgres rungs as two `Cluster` objects with no Deployment or
