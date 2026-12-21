@@ -158,6 +158,14 @@
           # 5. The NixOS backend module, evaluated offline against a stub NixOS surface to verify
           # package resolution, unavailable/server warnings, and stale-attribute recovery.
           nixos-eval = import ./checks/nixos-eval.nix { inherit pkgs; };
+
+          # 6. The pgace carrier image, built offline against the published packages and
+          # unpacked to verify its manifest, config and layers.
+          pgace-image = import ./checks/pgace-image.nix {
+            inherit pkgs lib;
+            pgace = self.packages.${system}.pgace;
+            pgaceImage = self.packages.${system}.pgace-image;
+          };
         }
       );
 
