@@ -317,8 +317,9 @@ evaluated on an ordinary runner).
   `examples/all/values.nix` and asserts them field by field: image repository plus declared version;
   container and Service ports; mount paths from the catalogue and backings from the declaration;
   `Recreate` strategy and one replica for stateful workloads; the root credential as a
-  `secretKeyRef` with no rendered Secret; catalogue probe timing; the three ports and three
-  directories of `arcadedb`; two Postgres rungs as two `Cluster` objects with no Deployment or
+  `secretKeyRef` with no rendered Secret; catalogue probe timing; all four catalogued engines,
+  including `mongo` with no root-secret env var rendered and its catalogue `--bind_ip_all` arg
+  reaching the container; the three ports and three directories of `arcadedb`; two Postgres rungs as two `Cluster` objects with no Deployment or
   Service; server-side apply and diff on directly rendered Applications and on adopting workloads
   only; namespace anchors with `Prune=false`; exposure and idling labels; no replica count for an
   idled workload; no pinned IP, external IP or node port on any Service; and the two countable

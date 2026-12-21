@@ -14,6 +14,8 @@
 #     port in two different objects;
 #   - a self-managed engine, rendered in full by the app grammar, on node-path state, with a root
 #     credential by reference and the namespace anchor;
+#   - a self-managed engine with no root credential by environment variable, whose catalogue
+#     entrypoint argument overrides the image's loopback-only default;
 #   - a third engine whose wire protocol is not its own product, exposing three ports and writing
 #     three separate directories, and ADOPTING an object this invented cluster already runs;
 #   - tier tooling, in its own namespace, reachable to something outside the cluster, consuming a
@@ -149,6 +151,17 @@
         secret = "example-mysql-root";
         key = "rootPassword";
       };
+    };
+
+    # A self-managed engine with NO root credential by environment variable: the catalogue
+    # records `rootSecretEnv = null` because the image's root-user variables only take effect
+    # on an empty data directory, so this declaration names no Secret at all and the render
+    # must contain no credential env var. Its `--bind_ip_all` arg comes from the catalogue.
+    example-docs = {
+      engine = "mongo";
+      version = "8.0";
+      slot = 42;
+      state.data.hostPath = "/example/state/docs";
     };
 
     # Three ports, three separate state directories, and a wire protocol that is not its own

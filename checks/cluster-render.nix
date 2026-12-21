@@ -11,7 +11,8 @@
 # a self-managed engine renders a Deployment and a Service through the app grammar; the engine's own
 # knowledge (port, mount path, probe timing, the variable its root credential arrives in) reaches
 # the objects; state is backed by what the consumer supplied and mounted where the ENGINE writes;
-# a credential is a reference and never a value; the two rungs of a ladder are two independent
+# a credential is a reference and never a value, and an engine whose catalogue names no
+# root-secret variable renders none at all; the two rungs of a ladder are two independent
 # objects in one namespace; whatever cannot be expressed as an app passes through verbatim, with
 # server-side apply, and is countable; and a workload declared to take over an object the cluster
 # already holds renders the Application that can, while its neighbours do not.
@@ -57,6 +58,9 @@ pkgs.runCommand "nixdb-cluster-render"
     SQL_S=$manifests/example-mysql/Service-example-mysql.yaml
     SQL_A=$manifests/apps/Application-example-mysql.yaml
     SQL_NS=$manifests/example-mysql/Namespace-example-dbs.yaml
+    DOC_D=$manifests/example-docs/Deployment-example-docs.yaml
+    DOC_S=$manifests/example-docs/Service-example-docs.yaml
+    DOC_A=$manifests/apps/Application-example-docs.yaml
     MM_D=$manifests/example-multimodel/Deployment-example-multimodel.yaml
     MM_S=$manifests/example-multimodel/Service-example-multimodel.yaml
     MM_A=$manifests/apps/Application-example-multimodel.yaml
@@ -128,6 +132,41 @@ pkgs.runCommand "nixdb-cluster-render"
     check "probe is a TCP connect" "3306" "$(y '.spec.template.spec.containers[0].readinessProbe.tcpSocket.port' $SQL_D)"
     check "cold-start delay"       "15"   "$(y '.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds' $SQL_D)"
     check "no liveness probe was synthesized" "null" "$(y '.spec.template.spec.containers[0].livenessProbe' $SQL_D)"
+
+    echo "== a self-managed engine with no root-secret env var: no credential, its own arg =="
+    present "Deployment" "$DOC_D"
+    present "Service"    "$DOC_S"
+    check "Deployment kind" "Deployment" "$(y '.kind' $DOC_D)"
+    check "Service kind"    "Service"    "$(y '.kind' $DOC_S)"
+    check "namespace"       "example-dbs" "$(y '.metadata.namespace' $DOC_D)"
+    check "managed-by is the grammar's" "nixk3s" "$(y '.metadata.labels."app.kubernetes.io/managed-by"' $DOC_D)"
+    check "image" "mongo:8.0" "$(y '.spec.template.spec.containers[0].image' $DOC_D)"
+    check "container port"      "27017" "$(y '.spec.template.spec.containers[0].ports[0].containerPort' $DOC_D)"
+    check "container port name" "mongo" "$(y '.spec.template.spec.containers[0].ports[0].name' $DOC_D)"
+    check "service port"        "27017" "$(y '.spec.ports[0].port' $DOC_S)"
+    check "service targetPort"  "mongo" "$(y '.spec.ports[0].targetPort' $DOC_S)"
+    check "mount path is the catalogue's" "/data/db" \
+      "$(y '.spec.template.spec.containers[0].volumeMounts[0].mountPath' $DOC_D)"
+    check "backing is the declaration's" "/example/state/docs" \
+      "$(y '.spec.template.spec.volumes[0].hostPath.path' $DOC_D)"
+    check "a data directory must already exist" "Directory" \
+      "$(y '.spec.template.spec.volumes[0].hostPath.type' $DOC_D)"
+    check "strategy"  "Recreate" "$(y '.spec.strategy.type' $DOC_D)"
+    check "one replica" "1"      "$(y '.spec.replicas' $DOC_D)"
+    check "node-pinned label" "true" "$(y '.metadata.labels."nixk3s.dev/node-pinned"' $DOC_D)"
+    check "nodeSelector"      "example-node" "$(y '.spec.template.spec.nodeSelector."kubernetes.io/hostname"' $DOC_D)"
+    # An empty env[] selection prints as "" in yq-go, unlike a missing field, which prints "null".
+    check "no root username env" "" \
+      "$(y '.spec.template.spec.containers[0].env[] | select(.name == "MONGO_INITDB_ROOT_USERNAME") | .name' $DOC_D)"
+    check "no root password env" "" \
+      "$(y '.spec.template.spec.containers[0].env[] | select(.name == "MONGO_INITDB_ROOT_PASSWORD") | .name' $DOC_D)"
+    check "binds all interfaces" "--bind_ip_all" \
+      "$(y '.spec.template.spec.containers[0].args[] | select(. == "--bind_ip_all")' $DOC_D)"
+    check "probe is a TCP connect" "27017" "$(y '.spec.template.spec.containers[0].readinessProbe.tcpSocket.port' $DOC_D)"
+    check "cold-start delay"       "12"    "$(y '.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds' $DOC_D)"
+    check "probe period"           "10"    "$(y '.spec.template.spec.containers[0].readinessProbe.periodSeconds' $DOC_D)"
+    check "no liveness probe was synthesized" "null" "$(y '.spec.template.spec.containers[0].livenessProbe' $DOC_D)"
+    absent "a rendered Secret object" "$manifests/example-docs/Secret-example-docs.yaml"
 
     echo "== an engine whose wire protocol is not its own product: three ports, three directories =="
     check "http port"     "2480" "$(y '.spec.ports[] | select(.name == "http")     | .port' $MM_S)"
@@ -240,13 +279,13 @@ pkgs.runCommand "nixdb-cluster-render"
     check "with nothing ignored"           "null"   "$(y '.spec.ignoreDifferences' $BR_A)"
 
     echo "== an ENGINE is never idled: no scaling class but the default reaches any of them =="
-    for d in "$SQL_D" "$MM_D"; do
+    for d in "$SQL_D" "$MM_D" "$DOC_D"; do
       check "$(basename $d): always on" "always" "$(y '.metadata.labels."nixk3s.dev/scaling"' $d)"
       check "$(basename $d): no wake front" "null" "$(y '.metadata.labels."nixk3s.dev/wake"' $d)"
     done
 
     echo "== NO FLEET ADDRESS REACHES ANY OBJECT: a class is a label, never a number =="
-    for svc in "$SQL_S" "$MM_S" "$BR_S"; do
+    for svc in "$SQL_S" "$MM_S" "$BR_S" "$DOC_S"; do
       check "$(basename $svc): type"          "ClusterIP" "$(y '.spec.type' $svc)"
       check "$(basename $svc): no pinned IP"  "null"      "$(y '.spec.clusterIP' $svc)"
       check "$(basename $svc): no LB address" "null"      "$(y '.spec.loadBalancerIP' $svc)"
@@ -255,15 +294,16 @@ pkgs.runCommand "nixdb-cluster-render"
     done
 
     echo "== every Application lands in the tier's project, at the workload's own destination =="
-    for app in example-mysql example-multimodel example-browser example-schema example-pg-older example-pg-newer example-pg-operator; do
+    for app in example-mysql example-docs example-multimodel example-browser example-schema example-pg-older example-pg-newer example-pg-operator; do
       check "$app project" "example-data" "$(y '.spec.project' $manifests/apps/Application-$app.yaml)"
     done
     check "browser destination" "example-browser" "$(y '.spec.destination.namespace' $manifests/apps/Application-example-browser.yaml)"
     check "schema destination"  "example-schema"  "$(y '.spec.destination.namespace' $manifests/apps/Application-example-schema.yaml)"
     check "engine destination"  "example-dbs"     "$(y '.spec.destination.namespace' $SQL_A)"
+    check "docs destination"    "example-dbs"     "$(y '.spec.destination.namespace' $DOC_A)"
 
     echo "== the render split is countable, and the untyped side is the smaller one =="
-    check "rendered by the grammar" "example-browser example-multimodel example-mysql example-schema" "$byGrammar"
+    check "rendered by the grammar" "example-browser example-docs example-multimodel example-mysql example-schema" "$byGrammar"
     check "rendered below it"       "example-pg-newer example-pg-older example-pg-operator" "$directly"
 
     if [ "$fail" -ne 0 ]; then
