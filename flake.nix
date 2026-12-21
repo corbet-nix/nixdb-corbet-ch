@@ -154,6 +154,10 @@
             inherit pkgs lib;
             cpgeImage = self.lib.cpgeImage;
           };
+
+          # 5. The NixOS backend module, evaluated offline against a stub NixOS surface to verify
+          # package resolution, unavailable/server warnings, and stale-attribute recovery.
+          nixos-eval = import ./checks/nixos-eval.nix { inherit pkgs; };
         }
       );
 

@@ -45,7 +45,7 @@ and a policy module that publishes pacman, AUR and nixpkgs name lists for a host
 | `lib.clients` | The evaluated `lib/clients.nix` catalogue. |
 | `lib.cpgeImage` | Parameterized carrier-image builder for a caller-supplied `cpge` package (`pkgs/cpge/image.nix`), defaulting to `corbet/cpge:<cpge.version>`. |
 | `packages.x86_64-linux.pgace`, `packages.x86_64-linux.pgace-image` | `pkgs/pgace/`: the pgEdge ACE release binary (pinned by hash and checked against the official image's binary), and the OCI image that carries it into the pod of an ACE job. |
-| `checks.clients-eval`, `checks.cluster-eval`, `checks.cluster-render`, `checks.cpge-image` | The four checks described below, on `x86_64-linux`. |
+| `checks.clients-eval`, `checks.cluster-eval`, `checks.cluster-render`, `checks.cpge-image`, `checks.nixos-eval` | The five checks described below, on `x86_64-linux`. |
 | `formatter` | `nixfmt-rfc-style`. |
 
 ## Usage
@@ -286,7 +286,7 @@ and tooling are rendered in full by the app grammar.
 
 ## Checks and tests
 
-`nix flake check` runs four checks, all only for `x86_64-linux` (the cluster-render check builds a
+`nix flake check` runs five checks, all only for `x86_64-linux` (the cluster-render check builds a
 real nixidy environment, whose YAML import is import-from-derivation, so a foreign system cannot be
 evaluated on an ordinary runner).
 
@@ -328,6 +328,13 @@ evaluated on an ordinary runner).
   values at evaluation time. It then unpacks the OCI archive and verifies the manifest repo tag,
   the non-root user and `cpge` entrypoint in the config, and that the layers carry `bin/cpge`
   together with busybox `bin/cp` and `bin/sh`.
+- **`nixos-eval`** (`checks/nixos-eval.nix`) evaluates `modules/nixos.nix` offline against a
+  lightweight NixOS-surface stub (`environment.systemPackages` and `warnings`). It asserts that an
+  empty selection installs nothing and emits no warnings; that a full selection resolves all 9
+  packaged derivations against the pinned `nixpkgs`, skips `bbolt` with its unavailable warning,
+  emits the `psql` server-binaries warning, and emits zero stale-mapping warnings; that a quiet
+  non-server subset installs cleanly with zero warnings; and that a stale/throwing `nixpkgs`
+  attribute recovers with a warning while still installing the rest of the selection.
 
 The checks are invoked by `nix flake check`. CI selects them through `.ci/ccid.toml`: the `verify`
 job runs the `native` and `list` selections, and the manually dispatched `heavy` job runs
