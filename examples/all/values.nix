@@ -164,6 +164,19 @@
       state.data.hostPath = "/example/state/docs";
     };
 
+    # The same engine as `example-docs`, differing only in backing, so the render diff isolates
+    # the backing axis: this one is backed by a claim rather than a node path, and every other
+    # declaration in this file is node-path state. A claim names an existing
+    # PersistentVolumeClaim and creates none. No directory in this tier is mounted read-only:
+    # no catalogued directory is read-only in practice, so the tier declares none, and the flag
+    # remains covered by the module's eval-time state translation.
+    example-claim = {
+      engine = "mongo";
+      version = "8.0";
+      slot = 43;
+      state.data.claim = "example-docs-data";
+    };
+
     # Three ports, three separate state directories, and a wire protocol that is not its own
     # product. Its extra JVM configuration is capacity plus the indirection its own note describes,
     # so it arrives as plain environment from here.

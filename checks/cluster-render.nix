@@ -61,6 +61,9 @@ pkgs.runCommand "nixdb-cluster-render"
     DOC_D=$manifests/example-docs/Deployment-example-docs.yaml
     DOC_S=$manifests/example-docs/Service-example-docs.yaml
     DOC_A=$manifests/apps/Application-example-docs.yaml
+    CLM_D=$manifests/example-claim/Deployment-example-claim.yaml
+    CLM_S=$manifests/example-claim/Service-example-claim.yaml
+    CLM_A=$manifests/apps/Application-example-claim.yaml
     MM_D=$manifests/example-multimodel/Deployment-example-multimodel.yaml
     MM_S=$manifests/example-multimodel/Service-example-multimodel.yaml
     MM_A=$manifests/apps/Application-example-multimodel.yaml
@@ -150,6 +153,8 @@ pkgs.runCommand "nixdb-cluster-render"
       "$(y '.spec.template.spec.containers[0].volumeMounts[0].mountPath' $DOC_D)"
     check "backing is the declaration's" "/example/state/docs" \
       "$(y '.spec.template.spec.volumes[0].hostPath.path' $DOC_D)"
+    check "and no claim backs it" "null" \
+      "$(y '.spec.template.spec.volumes[0].persistentVolumeClaim' $DOC_D)"
     check "a data directory must already exist" "Directory" \
       "$(y '.spec.template.spec.volumes[0].hostPath.type' $DOC_D)"
     check "strategy"  "Recreate" "$(y '.spec.strategy.type' $DOC_D)"
@@ -174,6 +179,46 @@ pkgs.runCommand "nixdb-cluster-render"
       fail=1
     else
       echo "  ok   no rendered Secret object: no Secret-*.yaml under example-docs"
+    fi
+
+    echo "== the same engine backed by a claim: the claim path, and no node-path fallback =="
+    present "Deployment" "$CLM_D"
+    present "Service"    "$CLM_S"
+    check "Deployment kind" "Deployment" "$(y '.kind' $CLM_D)"
+    check "Service kind"    "Service"    "$(y '.kind' $CLM_S)"
+    check "namespace"       "example-dbs" "$(y '.metadata.namespace' $CLM_D)"
+    check "managed-by is the grammar's" "nixk3s" "$(y '.metadata.labels."app.kubernetes.io/managed-by"' $CLM_D)"
+    check "image" "mongo:8.0" "$(y '.spec.template.spec.containers[0].image' $CLM_D)"
+    check "container port"      "27017" "$(y '.spec.template.spec.containers[0].ports[0].containerPort' $CLM_D)"
+    check "container port name" "mongo" "$(y '.spec.template.spec.containers[0].ports[0].name' $CLM_D)"
+    check "service port"        "27017" "$(y '.spec.ports[0].port' $CLM_S)"
+    check "service targetPort"  "mongo" "$(y '.spec.ports[0].targetPort' $CLM_S)"
+    check "mount path is the catalogue's" "/data/db" \
+      "$(y '.spec.template.spec.containers[0].volumeMounts[0].mountPath' $CLM_D)"
+    check "backing is the declaration's claim" "example-docs-data" \
+      "$(y '.spec.template.spec.volumes[0].persistentVolumeClaim.claimName' $CLM_D)"
+    check "and no node path backs it" "null" \
+      "$(y '.spec.template.spec.volumes[0].hostPath' $CLM_D)"
+    check "strategy"  "Recreate" "$(y '.spec.strategy.type' $CLM_D)"
+    check "one replica" "1"      "$(y '.spec.replicas' $CLM_D)"
+    # An empty env[] selection prints as "" in yq-go, unlike a missing field, which prints "null".
+    check "no root username env" "" \
+      "$(y '.spec.template.spec.containers[0].env[] | select(.name == "MONGO_INITDB_ROOT_USERNAME") | .name' $CLM_D)"
+    check "no root password env" "" \
+      "$(y '.spec.template.spec.containers[0].env[] | select(.name == "MONGO_INITDB_ROOT_PASSWORD") | .name' $CLM_D)"
+    check "binds all interfaces" "--bind_ip_all" \
+      "$(y '.spec.template.spec.containers[0].args[] | select(. == "--bind_ip_all")' $CLM_D)"
+    check "probe is a TCP connect" "27017" "$(y '.spec.template.spec.containers[0].readinessProbe.tcpSocket.port' $CLM_D)"
+    check "cold-start delay"       "12"    "$(y '.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds' $CLM_D)"
+    check "probe period"           "10"    "$(y '.spec.template.spec.containers[0].readinessProbe.periodSeconds' $CLM_D)"
+    check "no liveness probe was synthesized" "null" "$(y '.spec.template.spec.containers[0].livenessProbe' $CLM_D)"
+    # No Secret of any name may be rendered for this workload either: the catalogue names no
+    # root-secret variable, so there is nothing for a Secret to carry.
+    if find "$manifests/example-claim" -name 'Secret-*.yaml' | grep -q .; then
+      echo "  FAIL no rendered Secret object: a Secret-*.yaml exists under example-claim"
+      fail=1
+    else
+      echo "  ok   no rendered Secret object: no Secret-*.yaml under example-claim"
     fi
 
     echo "== an engine whose wire protocol is not its own product: three ports, three directories =="
@@ -313,7 +358,7 @@ pkgs.runCommand "nixdb-cluster-render"
     done
 
     echo "== NO FLEET ADDRESS REACHES ANY OBJECT: a class is a label, never a number =="
-    for svc in "$SQL_S" "$MM_S" "$BR_S" "$DOC_S" "$SCH_S"; do
+    for svc in "$SQL_S" "$MM_S" "$BR_S" "$DOC_S" "$SCH_S" "$CLM_S"; do
       check "$(basename $svc): type"          "ClusterIP" "$(y '.spec.type' $svc)"
       check "$(basename $svc): no pinned IP"  "null"      "$(y '.spec.clusterIP' $svc)"
       check "$(basename $svc): no LB address" "null"      "$(y '.spec.loadBalancerIP' $svc)"
@@ -322,16 +367,17 @@ pkgs.runCommand "nixdb-cluster-render"
     done
 
     echo "== every Application lands in the tier's project, at the workload's own destination =="
-    for app in example-mysql example-docs example-multimodel example-browser example-schema example-pg-older example-pg-newer example-pg-operator; do
+    for app in example-mysql example-docs example-claim example-multimodel example-browser example-schema example-pg-older example-pg-newer example-pg-operator; do
       check "$app project" "example-data" "$(y '.spec.project' $manifests/apps/Application-$app.yaml)"
     done
     check "browser destination" "example-browser" "$(y '.spec.destination.namespace' $manifests/apps/Application-example-browser.yaml)"
     check "schema destination"  "example-schema"  "$(y '.spec.destination.namespace' $manifests/apps/Application-example-schema.yaml)"
     check "engine destination"  "example-dbs"     "$(y '.spec.destination.namespace' $SQL_A)"
     check "docs destination"    "example-dbs"     "$(y '.spec.destination.namespace' $DOC_A)"
+    check "claim destination"   "example-dbs"     "$(y '.spec.destination.namespace' $CLM_A)"
 
     echo "== the render split is countable, and the untyped side is the smaller one =="
-    check "rendered by the grammar" "example-browser example-docs example-multimodel example-mysql example-schema" "$byGrammar"
+    check "rendered by the grammar" "example-browser example-claim example-docs example-multimodel example-mysql example-schema" "$byGrammar"
     check "rendered below it"       "example-pg-newer example-pg-older example-pg-operator" "$directly"
 
     if [ "$fail" -ne 0 ]; then
