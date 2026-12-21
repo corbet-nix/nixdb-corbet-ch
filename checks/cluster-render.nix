@@ -69,6 +69,7 @@ pkgs.runCommand "nixdb-cluster-render"
     BR_NS=$manifests/example-browser/Namespace-example-browser.yaml
     BR_A=$manifests/apps/Application-example-browser.yaml
     SCH_D=$manifests/example-schema/Deployment-example-schema.yaml
+    SCH_S=$manifests/example-schema/Service-example-schema.yaml
     SCH_A=$manifests/apps/Application-example-schema.yaml
     PG_OLD=$manifests/example-pg-older/Cluster-example-pg-older.yaml
     PG_NEW=$manifests/example-pg-newer/Cluster-example-pg-newer.yaml
@@ -187,6 +188,12 @@ pkgs.runCommand "nixdb-cluster-render"
       "$(y '.spec.template.spec.containers[0].volumeMounts[] | select(.name == "backup") | .mountPath' $MM_D)"
     check "a directory the engine merely writes into may be created" "DirectoryOrCreate" \
       "$(y '.spec.template.spec.volumes[] | select(.name == "backup") | .hostPath.type' $MM_D)"
+    check "multimodel root secretKeyRef name" "example-multimodel-root" \
+      "$(y '.spec.template.spec.containers[0].env[] | select(.name == "ROOT_PW") | .valueFrom.secretKeyRef.name' $MM_D)"
+    check "multimodel root secretKeyRef key" "rootPassword" \
+      "$(y '.spec.template.spec.containers[0].env[] | select(.name == "ROOT_PW") | .valueFrom.secretKeyRef.key' $MM_D)"
+    check "multimodel JAVA_OPTS" '-Darcadedb.server.rootPassword=$(ROOT_PW) -Darcadedb.server.databaseDirectory=/arcade_db' \
+      "$(y '.spec.template.spec.containers[0].env[] | select(.name == "JAVA_OPTS") | .value' $MM_D)"
 
     echo "== THE LADDER: two majors of one engine, two objects, one namespace =="
     present "older rung" "$PG_OLD"
@@ -246,6 +253,10 @@ pkgs.runCommand "nixdb-cluster-render"
     check "digest-pinned image" \
       "registry.example.com/example-org/example-browser:0.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000" \
       "$(y '.spec.template.spec.containers[0].image' $BR_D)"
+    check "browser container port"      "8080" "$(y '.spec.template.spec.containers[0].ports[0].containerPort' $BR_D)"
+    check "browser container port name" "http" "$(y '.spec.template.spec.containers[0].ports[0].name' $BR_D)"
+    check "browser service port"        "8080" "$(y '.spec.ports[0].port' $BR_S)"
+    check "browser service targetPort"  "http" "$(y '.spec.ports[0].targetPort' $BR_S)"
     check "patient first-boot budget" "30" "$(y '.spec.template.spec.containers[0].readinessProbe.failureThreshold' $BR_D)"
 
     echo "== a probe's SHAPE is the catalogue's and its BUDGET is the declaration's =="
@@ -271,6 +282,16 @@ pkgs.runCommand "nixdb-cluster-render"
     check "no liveness probe on the browser" "null" \
       "$(y '.spec.template.spec.containers[0].livenessProbe' $BR_D)"
 
+    present "schema Service" "$SCH_S"
+    check "schema Service kind"       "Service" "$(y '.kind' $SCH_S)"
+    check "schema container port"     "80"      "$(y '.spec.template.spec.containers[0].ports[0].containerPort' $SCH_D)"
+    check "schema container port name" "http"   "$(y '.spec.template.spec.containers[0].ports[0].name' $SCH_D)"
+    check "schema service port"       "80"      "$(y '.spec.ports[0].port' $SCH_S)"
+    check "schema service targetPort" "http"    "$(y '.spec.ports[0].targetPort' $SCH_S)"
+    check "schema image" \
+      "registry.example.com/example-org/example-schema:0.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000" \
+      "$(y '.spec.template.spec.containers[0].image' $SCH_D)"
+
     echo "== idled to zero: the class and the front reach the objects, the replica count leaves =="
     check "scaling class"  "scale-to-zero" "$(y '.metadata.labels."nixk3s.dev/scaling"' $SCH_D)"
     check "wake front"     "keda"          "$(y '.metadata.labels."nixk3s.dev/wake"' $SCH_D)"
@@ -292,7 +313,7 @@ pkgs.runCommand "nixdb-cluster-render"
     done
 
     echo "== NO FLEET ADDRESS REACHES ANY OBJECT: a class is a label, never a number =="
-    for svc in "$SQL_S" "$MM_S" "$BR_S" "$DOC_S"; do
+    for svc in "$SQL_S" "$MM_S" "$BR_S" "$DOC_S" "$SCH_S"; do
       check "$(basename $svc): type"          "ClusterIP" "$(y '.spec.type' $svc)"
       check "$(basename $svc): no pinned IP"  "null"      "$(y '.spec.clusterIP' $svc)"
       check "$(basename $svc): no LB address" "null"      "$(y '.spec.loadBalancerIP' $svc)"
