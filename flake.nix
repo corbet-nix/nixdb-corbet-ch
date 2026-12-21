@@ -79,6 +79,19 @@
       lib.engines = import ./lib/engines.nix { };
       lib.clients = import ./lib/clients.nix { };
 
+      # The parameterized carrier image for a caller-supplied cpge package
+      # (pkgs/cpge/image.nix), defaulting to corbet/cpge:<cpge.version>.
+      lib.cpgeImage =
+        {
+          pkgs,
+          cpge,
+          name ? "corbet/cpge",
+          tag ? cpge.version,
+        }:
+        pkgs.callPackage ./pkgs/cpge/image.nix {
+          inherit cpge name tag;
+        };
+
       # The pgEdge ACE release binary, and the OCI image that carries it into the pod of an ACE
       # job (pkgs/pgace/image.nix). ACE is released for x86_64 Linux only, as is this flake.
       packages = forAllSystems (
@@ -134,6 +147,13 @@
           # listens on, or one whose data directory is not mounted where the engine writes -- none
           # of that is an eval error and all of it is an outage.
           cluster-render = import ./checks/cluster-render.nix { inherit pkgs lib env; };
+
+          # 4. The cpge carrier image, built offline against a synthetic stub derivation and
+          # unpacked to verify its manifest, config and layers.
+          cpge-image = import ./checks/cpge-image.nix {
+            inherit pkgs lib;
+            cpgeImage = self.lib.cpgeImage;
+          };
         }
       );
 

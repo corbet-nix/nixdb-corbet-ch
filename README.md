@@ -29,6 +29,8 @@ and a policy module that publishes pacman, AUR and nixpkgs name lists for a host
   attributes, and warns for stale mappings and unavailable packages.
 - `pkgs/pgace/` — the pgEdge ACE (table-diff and table-repair for Spock clusters) release binary
   and the image that carries it into a job pod.
+- `pkgs/cpge/image.nix` — the parameterized OCI carrier image recipe for a caller-supplied `cpge`
+  package, exporting `lib.cpgeImage`.
 
 ## Flake outputs
 
@@ -41,8 +43,9 @@ and a policy module that publishes pacman, AUR and nixpkgs name lists for a host
 | `lib.cluster` | Alias of `nixidyModules.nixdb`. |
 | `lib.engines` | The evaluated `lib/engines.nix` catalogue. |
 | `lib.clients` | The evaluated `lib/clients.nix` catalogue. |
+| `lib.cpgeImage` | Parameterized carrier-image builder for a caller-supplied `cpge` package (`pkgs/cpge/image.nix`), defaulting to `corbet/cpge:<cpge.version>`. |
 | `packages.x86_64-linux.pgace`, `packages.x86_64-linux.pgace-image` | `pkgs/pgace/`: the pgEdge ACE release binary (pinned by hash and checked against the official image's binary), and the OCI image that carries it into the pod of an ACE job. |
-| `checks.clients-eval`, `checks.cluster-eval`, `checks.cluster-render` | The three checks described below, on `x86_64-linux`. |
+| `checks.clients-eval`, `checks.cluster-eval`, `checks.cluster-render`, `checks.cpge-image` | The four checks described below, on `x86_64-linux`. |
 | `formatter` | `nixfmt-rfc-style`. |
 
 ## Usage
@@ -283,7 +286,7 @@ and tooling are rendered in full by the app grammar.
 
 ## Checks and tests
 
-`nix flake check` runs three checks, all only for `x86_64-linux` (the cluster-render check builds a
+`nix flake check` runs four checks, all only for `x86_64-linux` (the cluster-render check builds a
 real nixidy environment, whose YAML import is import-from-derivation, so a foreign system cannot be
 evaluated on an ordinary runner).
 
@@ -320,6 +323,11 @@ evaluated on an ordinary runner).
   only; namespace anchors with `Prune=false`; exposure and idling labels; no replica count for an
   idled workload; no pinned IP, external IP or node port on any Service; and the two countable
   render reports.
+- **`cpge-image`** (`checks/cpge-image.nix`) builds the `corbet/cpge` carrier image against a
+  synthetic stub `cpge` derivation and asserts the default and custom `imageName`/`imageTag`
+  values at evaluation time. It then unpacks the OCI archive and verifies the manifest repo tag,
+  the non-root user and `cpge` entrypoint in the config, and that the layers carry `bin/cpge`
+  together with busybox `bin/cp` and `bin/sh`.
 
 The checks are invoked by `nix flake check`. CI selects them through `.ci/ccid.toml`: the `verify`
 job runs the `native` and `list` selections, and the manually dispatched `heavy` job runs
